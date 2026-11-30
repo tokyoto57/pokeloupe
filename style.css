@@ -60,7 +60,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .sheet[hidden]{display:none}
 .sheet-in{position:relative;background:var(--bg);width:100%;max-width:720px;max-height:92vh;overflow-y:auto;border-radius:20px 20px 0 0;padding:16px max(4vw,14px) calc(24px + env(safe-area-inset-bottom))}
 @media(min-width:760px){.sheet{align-items:center}.sheet-in{border-radius:20px}}
-.close{position:sticky;top:0;float:right;width:44px;height:44px;padding:0;font-size:24px;border-radius:99px;z-index:2}
+.sheet-bar{position:sticky;top:-16px;z-index:3;display:flex;justify-content:flex-end;margin:-16px calc(-1 * max(4vw,14px)) 4px;padding:8px 10px;background:var(--bg);border-radius:20px 20px 0 0}
+.close{width:44px;height:44px;padding:0;font-size:24px;border-radius:99px}
 .cardhead{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:16px;align-items:start}
 .cardhead img{width:100%;border-radius:10px;box-shadow:0 8px 22px -10px rgba(0,0,0,.6)}
 .cardhead h3{font:800 24px/1.1 Archivo;margin:0 0 4px}

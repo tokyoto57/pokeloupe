@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -176,12 +176,13 @@ function aggregate(pts, step) {
   return [...m.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, [s, n]]) => [k, Math.round(s / n * 100) / 100]);
 }
 
-const RANGES = [['7J', 7], ['1M', 31], ['3M', 92], ['6M', 183], ['1A', 366], ['2A', 731], ['Tout', 5000]];
+const RANGES = [['1J', 1], ['1S', 7], ['1M', 31], ['3M', 92], ['6M', 183], ['1A', 366], ['2A', 731], ['Tout', 5000]];
+const RANGE_LBL = { '1J': '1 jour', '1S': '1 semaine', '1M': '1 mois', '3M': '3 mois', '6M': '6 mois', '1A': '1 an', '2A': '2 ans', 'Tout': 'Tout l\'historique' };
 const STEPS = [['auto', 'Auto'], ['J', 'Jour'], ['S', 'Semaine'], ['M', 'Mois']];
 // Graphique avec choix de période et de pas. loader(days) -> Promise<[[date, valeur], ...]>
 function priceWidget(host, loader, { range = '3M', note = '' } = {}) {
   host.innerHTML = `
-    <div class="seg seg-s" role="group" aria-label="Période">${RANGES.map(([k]) => `<button type="button" data-r="${k}" aria-pressed="${k === range}">${k}</button>`).join('')}</div>
+    <div class="seg seg-s" role="group" aria-label="Période">${RANGES.map(([k]) => `<button type="button" data-r="${k}" aria-pressed="${k === range}" title="${RANGE_LBL[k]}">${k}</button>`).join('')}</div>
     <div class="seg seg-s" role="group" aria-label="Pas" style="margin-top:6px">${STEPS.map(([k, l]) => `<button type="button" data-s="${k}" aria-pressed="${k === 'auto'}">${l}</button>`).join('')}</div>
     <div class="fig"><svg role="img" aria-label="Courbe de prix"></svg></div>
     <div class="stats"></div>
@@ -200,9 +201,10 @@ function priceWidget(host, loader, { range = '3M', note = '' } = {}) {
     const st = step !== 'auto' ? step : days <= 92 ? 'J' : days <= 366 ? 'S' : 'M';
     const agg = aggregate(pts, st);
     lineChart(fig, agg);
-    if (pts.length < 2) { stats.innerHTML = ''; return; }
+    if (pts.length < 2 && days !== 1) { stats.innerHTML = ''; return; }
     const vals = pts.map(p => p[1]), hi = Math.max(...vals), lo = Math.min(...vals);
-    stats.innerHTML = `<span>Variation ${chgHtml(pct(pts[pts.length - 1][1], pts[0][1]))}</span><span>Plus haut <b>${eur(hi)}</b></span><span>Plus bas <b>${eur(lo)}</b></span><span class="small">${pts.length} relevé${pts.length > 1 ? 's' : ''} · pas : ${({ J: 'jour', S: 'semaine', M: 'mois' })[st]}</span>`;
+    if (pts.length < 2 && days === 1) { stats.innerHTML = '<span class="small">Il faut 2 relevés (hier et aujourd\'hui) pour la variation du jour.</span>'; return; }
+    stats.innerHTML = `<span>Sur ${RANGE_LBL[range]} ${chgHtml(pct(pts[pts.length - 1][1], pts[0][1]))} <span class="small">(${eur(pts[0][1])} → ${eur(pts[pts.length - 1][1])})</span></span><span>Plus haut <b>${eur(hi)}</b></span><span>Plus bas <b>${eur(lo)}</b></span><span class="small">${pts.length} relevé${pts.length > 1 ? 's' : ''} · pas : ${({ J: 'jour', S: 'semaine', M: 'mois' })[st]}</span>`;
   };
   host.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => { range = b.dataset.r; host.querySelectorAll('[data-r]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   host.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => { step = b.dataset.s; host.querySelectorAll('[data-s]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
@@ -617,7 +619,7 @@ async function openCard(id) {
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small">${esc(card.rarity || '')}${card.illustrator ? ' · ill. ' + esc(card.illustrator) : ''}</div>
           ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
-          <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (tendance Cardmarket)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span></div>
+          <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (tendance Cardmarket)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span><span id="dayChg" class="small"></span></div>
         </div>
       </div>
       <div class="prices">
@@ -647,6 +649,11 @@ async function openCard(id) {
       </div>`;
     priceWidget($('#cchart'), days => cardHistory(card, variant, days), { range: chartRange, note: `Prix tendance Cardmarket, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
     $('#cchart').addEventListener('click', ev => { const b = ev.target.closest('[data-r]'); if (b) chartRange = b.dataset.r; });
+    cardHistory(card, variant, 3).then(h => {
+      const el = $('#dayChg'); if (!el || h.length < 2) return;
+      const [a, b] = h.slice(-2);
+      if (b[0] === today() && a[0] === daysAgo(1)) el.innerHTML = `Aujourd'hui : ${chgHtml(pct(b[1], a[1]))} (hier ${eur(a[1])})`;
+    }).catch(() => {});
     $('#var')?.addEventListener('change', ev => { variant = ev.target.value; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
     $('#qm').addEventListener('click', () => setQty(qty - 1));
