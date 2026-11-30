@@ -32,13 +32,14 @@ async function pool(items, n, fn) {
   return out;
 }
 const num = v => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x * 100) / 100 : null; };
-const pick = (cm, sfx) => cm ? num(cm['trend' + sfx]) ?? num(cm['avg1' + sfx]) ?? num(cm['avg7' + sfx]) ?? num(cm['avg' + sfx]) : null;
+// Prix du jour = moyenne des ventes du jour (avg1), sinon moyennes 7 j / 30 j. La « tendance » Cardmarket est parfois aberrante.
+const pick = (cm, sfx) => cm ? num(cm['avg1' + sfx]) ?? num(cm['avg7' + sfx]) ?? num(cm['avg30' + sfx]) ?? num(cm['trend' + sfx]) : null;
 
 // 1) Extensions à suivre : sorties depuis `since`, plus celles listées à la main
 const sets = (await get(lang, '/sets')) || [];
 if (!sets.length) { console.error('Liste des extensions vide, abandon.'); process.exit(1); }
 const details = await pool(sets, 6, s => get(lang, '/sets/' + encodeURIComponent(s.id)));
-const tracked = details.filter(d => d && (((d.releaseDate || '') >= since) || (cfg.sets || []).includes(d.id)) && !(cfg.exclude || []).includes(d.id));
+const tracked = details.filter(d => d && d.serie?.id !== 'tcgp' && (((d.releaseDate || '') >= since) || (cfg.sets || []).includes(d.id)) && !(cfg.exclude || []).includes(d.id));
 console.log(`${tracked.length} extensions suivies sur ${sets.length}.`);
 
 // 2) Prix de chaque carte

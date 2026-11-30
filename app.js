@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -57,7 +57,9 @@ async function api(path, ttlH = 12, force = false) {
     throw e;
   }
 }
-const getSets = async () => S.sets ||= ((await api('/sets', 72)) || []).slice().reverse();
+// Les extensions de Pokémon TCG Pocket (jeu mobile : A1, B2, P-A…) n'ont pas de cartes physiques : on les masque
+const isPocket = id => /^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id);
+const getSets = async () => S.sets ||= ((await api('/sets', 72)) || []).filter(s => !isPocket(s.id)).slice().reverse();
 const getSet = id => api('/sets/' + encodeURIComponent(id), 48);
 const getCard = (id, force) => api('/cards/' + encodeURIComponent(id), 12, force);
 const imgOf = (c, q = 'low') => c?.image ? safeImg(c.image + '/' + q + '.webp') : '';
@@ -78,9 +80,11 @@ function priceOf(card, variant = 'normal') {
   const sfx = variant === 'reverse' ? '-holo' : '';
   const pick = k => cm ? (num(cm[k + sfx]) ?? num(cm[k])) : null;
   const p = cm ? { trend: pick('trend'), avg: pick('avg'), low: pick('low'), avg1: pick('avg1'), avg7: pick('avg7'), avg30: pick('avg30'), updated: cm.updated } : {};
-  const tv = tp && (tp[variant === 'reverse' ? 'reverse' : variant] || tp.normal || tp.holo || tp.reverse);
+  const tk = { normal: ['normal', 'holofoil', 'unlimited'], holo: ['holofoil', 'normal'], reverse: ['reverseHolofoil', 'reverse-holofoil'], firstEdition: ['1stEditionHolofoil', '1stEditionNormal', '1stEdition'] }[variant] || ['normal'];
+  const tv = tp && tk.map(k => tp[k]).find(Boolean);
   p.usd = num(tv?.marketPrice) ?? num(tv?.midPrice);
-  p.value = p.trend ?? p.avg30 ?? p.avg ?? p.low ?? null;
+  // La « tendance » Cardmarket est parfois aberrante (ex. 0,02 € pour une carte vendue 0,55 €) : on privilégie les moyennes de ventes réelles
+  p.value = p.avg7 ?? p.avg30 ?? p.avg1 ?? p.trend ?? p.avg ?? null;
   return p;
 }
 
@@ -622,11 +626,12 @@ async function openCard(id) {
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small">${esc(card.rarity || '')}${card.illustrator ? ' · ill. ' + esc(card.illustrator) : ''}</div>
           ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
-          <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (tendance Cardmarket)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span><span id="dayChg" class="small"></span></div>
+          <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (moyenne des ventes Cardmarket sur 7 j)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span><span id="dayChg" class="small"></span></div>
         </div>
       </div>
       <div class="prices">
         <div><span>Plus bas</span><b>${eur(p.low)}</b></div>
+        <div><span>Tendance</span><b>${eur(p.trend)}</b></div>
         <div><span>Moy. 1 j</span><b>${eur(p.avg1)}</b></div>
         <div><span>Moy. 7 j</span><b>${eur(p.avg7)}</b></div>
         <div><span>Moy. 30 j</span><b>${eur(p.avg30)}</b></div>
@@ -650,7 +655,7 @@ async function openCard(id) {
         <a class="btn" href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Historique ancien (PriceCharting) ↗</a>
         ${card.set?.id ? `<a class="btn" href="#set-${encodeURIComponent(card.set.id)}" id="toSet">Voir l'extension</a>` : ''}
       </div>`;
-    priceWidget($('#cchart'), days => cardHistory(card, variant, days), { range: chartRange, note: `Prix tendance Cardmarket, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
+    priceWidget($('#cchart'), days => cardHistory(card, variant, days), { range: chartRange, note: `Prix moyen des ventes Cardmarket du jour, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
     $('#cchart').addEventListener('click', ev => { const b = ev.target.closest('[data-r]'); if (b) chartRange = b.dataset.r; });
     cardHistory(card, variant, 3).then(h => {
       const el = $('#dayChg'); if (!el || h.length < 2) return;
@@ -776,7 +781,7 @@ async function viewSet(id) {
     ${!cards.length ? '<p class="empty">La liste des cartes de cette extension n\'est pas encore disponible dans la base TCGdex.</p>' : ''}`;
   const draw = () => {
     const list = cards.filter(c => setFilter === 'all' || (setFilter === 'own') === own.has(c.id));
-    $('#sgrid').innerHTML = list.map(c => tileHtml(c, { owned: own.get(c.id) || 0, miss: !own.has(c.id) })).join('') || '<p class="empty">Rien ici.</p>';
+    $('#sgrid').innerHTML = list.map(c => tileHtml(c, { owned: own.get(c.id) || 0, miss: setFilter === 'all' && !own.has(c.id) })).join('') || '<p class="empty">Rien ici.</p>';
   };
   view.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { setFilter = b.dataset.f; view.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   draw();
