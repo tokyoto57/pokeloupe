@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -102,7 +102,7 @@ function upsert(card, variant, patch) {
   const k = ownedKey(card.id, variant);
   const p = priceOf(card, variant);
   const e = S.coll[k] || { key: k, id: card.id, variant, qty: 0, buy: null, added: Date.now(), hist: [] };
-  Object.assign(e, { name: card.name, setId: card.set?.id, setName: card.set?.name, localId: card.localId, official: card.set?.cardCount?.official, image: card.image || '', rarity: card.rarity || '', value: p.value, upd: Date.now() }, patch);
+  Object.assign(e, { name: card.name, setId: card.set?.id, setName: card.set?.name, localId: card.localId, official: card.set?.cardCount?.official, image: card.image || '', rarity: card.rarity || '', value: p.value, upd: Date.now(), dex: dexOf(card), cat: card.category || '' }, patch);
   e.hist = pushHist(e.hist || [], p.value);
   if (e.qty <= 0) delete S.coll[k]; else S.coll[k] = e;
   saveColl(); recordTotal();
@@ -126,6 +126,7 @@ async function refreshPrices(force = false, onProg) {
           const p = priceOf(card, e.variant);
           e.value = p.value; e.upd = Date.now(); e.hist = pushHist(e.hist || [], p.value);
           e.rarity = card.rarity || e.rarity; e.image = card.image || e.image;
+          if (Array.isArray(card.dexId) || !Array.isArray(e.dex)) e.dex = dexOf(card); e.cat = card.category || e.cat;
         }
       } catch {}
       onProg?.(++done, ids.length);
@@ -340,10 +341,257 @@ Réponds UNIQUEMENT avec ce JSON :
 {"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|ja|de|es|it|...", "rarity": "...", "reverse": false, "confidence": 0.9}
 Champ illisible = null. N'invente rien.`;
 
+// ---------- Données Pokédex (PokéAPI, voir data/LICENSE-pokeapi.txt) ----------
+let dexP = null, dexIdx = null;
+const getDex = () => dexP ||= fetch('data/dex.json').then(r => r.ok ? r.json() : null).then(d => {
+  if (d?.species) dexIdx = d.species.map((s, n) => s && { n, k: normName(s[0]) }).filter(x => x && x.k.length >= 2).sort((a, b) => b.k.length - a.k.length);
+  return d;
+}).catch(() => { dexP = null; return null; });
+const normName = s => String(s || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[‐-―−-]/g, ' ').replace(/[^a-z0-9♀♂]+/g, ' ').trim();
+let DEX = null; // données chargées (synchrone une fois prêtes)
+function dexInfo(n) {
+  const s = DEX?.species?.[n]; if (!s) return null;
+  return { n, fr: s[0], en: s[1], genus: s[2], gen: s[3], types: s[4].map(i => ({ k: DEX.types[i], fr: DEX.typesFr[i] })), h: s[5] / 10, w: s[6] / 10, flag: s[7] };
+}
+// Numéros de Pokédex d'une carte : champ dexId de la base de cartes, sinon reconnaissance par le nom
+function dexOf(card) {
+  if (Array.isArray(card?.dexId) && card.dexId.length) return card.dexId.filter(n => Number.isInteger(n));
+  if (card?.category && card.category !== 'Pokémon') return [];
+  return matchDex(card?.name);
+}
+function matchDex(name) {
+  if (!dexIdx || !name) return [];
+  const s = ' ' + normName(name) + ' ';
+  for (const { n, k } of dexIdx) if (s.includes(' ' + k + ' ')) return [n];
+  return [];
+}
+const entryDex = e => (Array.isArray(e.dex) ? e.dex : (e.cat && e.cat !== 'Pokémon') ? [] : matchDex(e.name));
+const TYPE_COLORS = { normal: '#a8a77a', fire: '#ee8130', water: '#6390f0', grass: '#7ac74c', electric: '#f7d02c', ice: '#96d9d6', fighting: '#c22e28', poison: '#a33ea1', ground: '#e2bf65', flying: '#a98ff3', psychic: '#f95587', bug: '#a6b91a', rock: '#b6a136', ghost: '#735797', dragon: '#6f35fc', dark: '#705746', steel: '#b7b7ce', fairy: '#d685ad' };
+const TYPES_FR = [['normal', 'Normal'], ['fire', 'Feu'], ['water', 'Eau'], ['grass', 'Plante'], ['electric', 'Électrik'], ['ice', 'Glace'], ['fighting', 'Combat'], ['poison', 'Poison'], ['ground', 'Sol'], ['flying', 'Vol'], ['psychic', 'Psy'], ['bug', 'Insecte'], ['rock', 'Roche'], ['ghost', 'Spectre'], ['dragon', 'Dragon'], ['dark', 'Ténèbres'], ['steel', 'Acier'], ['fairy', 'Fée']];
+
+// ---------- Pack graphique ----------
+// Les images du pack sont fournies par l'utilisateur (fichiers sur l'appareil ou adresses de son choix).
+// Rien n'est stocké dans le dépôt. Chaque emplacement vide affiche le design de base.
+const PACK_SLOTS = [
+  { k: 'ui.logo', g: 'Interface', l: 'Logo du bandeau', h: 'Carré ou horizontal, fond transparent conseillé' },
+  { k: 'ui.loader', g: 'Interface', l: 'Icône de chargement', h: 'Tourne pendant les chargements' },
+  { k: 'ui.bg', g: 'Interface', l: 'Fond d\'écran', h: 'Affiché en léger filigrane derrière l\'appli' },
+  { k: 'ui.owned', g: 'Interface', l: 'Badge « carte possédée »', h: 'Petit, à côté du nombre d\'exemplaires' },
+  { k: 'ui.setdone', g: 'Interface', l: 'Badge « set complété »' },
+  { k: 'ui.empty', g: 'Interface', l: 'Image du classeur vide' },
+  { k: 'tab.scan', g: 'Onglets', l: 'Scanner' }, { k: 'tab.classeur', g: 'Onglets', l: 'Classeur' },
+  { k: 'tab.extensions', g: 'Onglets', l: 'Extensions' }, { k: 'tab.reglages', g: 'Onglets', l: 'Réglages' },
+  { k: 'deco.scan', g: 'Décor des sections', l: 'Bouton photo du Scanner' },
+  { k: 'deco.classeur', g: 'Décor des sections', l: 'Titre « Mes cartes »' },
+  { k: 'deco.pokemon', g: 'Décor des sections', l: 'Titres « Pokédex » et « Par Pokémon »' },
+  { k: 'deco.sets', g: 'Décor des sections', l: 'Titres des extensions' },
+  { k: 'deco.grade', g: 'Décor des sections', l: 'Titre « Pré-grading »' },
+  { k: 'pkm.sprite', g: 'Pokémon', l: 'Sprite', t: 1, h: 'Modèle d\'adresse avec {dex}, ou fichiers numérotés (25.png…)' },
+  { k: 'pkm.shiny', g: 'Pokémon', l: 'Sprite chromatique', t: 1, h: 'Modèle avec {dex}, ou fichiers dans un dossier « shiny »' },
+  { k: 'pkm.art', g: 'Pokémon', l: 'Illustration grand format', t: 1, h: 'Modèle avec {dex}, ou fichiers dans un dossier « art »' },
+  ...TYPES_FR.map(([k, fr]) => ({ k: 'type.' + k, g: 'Types', l: fr }))
+];
+const SLOT = Object.fromEntries(PACK_SLOTS.map(s => [s.k, s]));
+const SPRITE_VARIANTS = { 'pkm.sprite': 'sprite', 'pkm.shiny': 'shiny', 'pkm.art': 'art' };
+const P = { conf: { name: '', pixel: false, slots: {} }, urls: {}, local: { sprite: [], shiny: [], art: [] }, spr: new Map() };
+const okUrl = u => typeof u === 'string' && (/^https:\/\/[^\s"'<>]+$/i.test(u) || /^blob:/.test(u) || /^data:image\/(png|jpe?g|gif|webp|svg\+xml|avif);/i.test(u)) ? u : '';
+const cssUrl = u => `url("${String(u).replace(/["\\\n\r]/g, c => '\\' + c.charCodeAt(0).toString(16) + ' ')}")`;
+
+async function loadPack() {
+  for (const u of Object.values(P.urls)) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+  for (const u of P.spr.values()) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+  P.urls = {}; P.spr = new Map();
+  try {
+    P.conf = (await idb.get('pack')) || { name: '', pixel: false, slots: {} };
+    P.local = (await idb.get('packsprites')) || { sprite: [], shiny: [], art: [] };
+    for (const [k, s] of Object.entries(P.conf.slots || {})) {
+      if (!SLOT[k]) continue;
+      if (s.kind === 'url' && okUrl(s.v)) P.urls[k] = s.v;
+      if (s.kind === 'file') { const b = await idb.get('packfile:' + k); if (b instanceof Blob) P.urls[k] = URL.createObjectURL(b); }
+    }
+  } catch {}
+}
+const savePackConf = () => idb.set('pack', P.conf);
+const packUrl = k => P.urls[k] && !SLOT[k]?.t ? P.urls[k] : '';
+// Image d'un emplacement, avec repli sur le design de base si l'image ne charge pas
+function slotHtml(k, fallback = '', cls = '') {
+  const u = packUrl(k);
+  return u ? `<img class="pk ${cls}" src="${esc(u)}" alt="" decoding="async"><span class="pkfb" hidden>${fallback}</span>` : fallback;
+}
+const hic = (k, icon) => slotHtml(k, ic(icon), 'hpk');
+function fillTemplate(t, n) {
+  const d = dexInfo(n);
+  return t.replace(/\{dex\}/g, n).replace(/\{dex3\}/g, String(n).padStart(3, '0')).replace(/\{dex4\}/g, String(n).padStart(4, '0'))
+    .replace(/\{name\}/g, d?.en || '').replace(/\{name_fr\}/g, d ? normName(d.fr).replace(/ /g, '-') : '');
+}
+const hasSprites = v => (P.local[SPRITE_VARIANTS[v]] || []).length > 0 || !!P.conf.slots?.[v]?.v;
+// Prépare les adresses des sprites (fichiers locaux chargés depuis l'appareil, ou modèle d'adresse)
+async function ensureSprites(v, nums) {
+  const kind = SPRITE_VARIANTS[v], local = new Set(P.local[kind] || []);
+  await Promise.all(nums.map(async n => {
+    const key = kind + ':' + n;
+    if (P.spr.has(key)) return;
+    if (local.has(n)) { const b = await idb.get('packsprite:' + key).catch(() => null); if (b instanceof Blob) { P.spr.set(key, URL.createObjectURL(b)); return; } }
+    const t = P.conf.slots?.[v]?.kind === 'url' ? P.conf.slots[v].v : '';
+    const u = t ? okUrl(fillTemplate(t, n)) : '';
+    P.spr.set(key, u);
+  }));
+}
+const spriteSrc = (v, n) => P.spr.get(SPRITE_VARIANTS[v] + ':' + n) || '';
+// Disque coloré (design de base) quand aucun sprite n'est fourni
+function dexDisc(d, size = 64) {
+  const c1 = TYPE_COLORS[d?.types?.[0]?.k] || '#8a8fb0', c2 = TYPE_COLORS[d?.types?.[1]?.k] || c1;
+  return `<span class="disc" style="--s:${size}px;background:linear-gradient(135deg,${c1},${c2})">#${String(d?.n ?? '?').padStart(3, '0')}</span>`;
+}
+function spriteHtml(v, d, size = 64) {
+  const u = d && spriteSrc(v, d.n);
+  return u ? `<img class="pk sprite" src="${esc(u)}" alt="${esc(d.fr)}" style="--s:${size}px" decoding="async"><span class="pkfb" hidden>${dexDisc(d, size)}</span>` : dexDisc(d, size);
+}
+function typeChips(d) {
+  return (d?.types || []).map(t => { const u = packUrl('type.' + t.k); return `<span class="tchip" style="--tc:${TYPE_COLORS[t.k] || '#888'}">${u ? `<img class="pk" src="${esc(u)}" alt="">` : ''}${esc(t.fr)}</span>`; }).join('');
+}
+
+// Applique les éléments globaux (logo, onglets, fond, chargement, pixel art)
+const TAB_DEFAULT = new Map();
+function applyPackGlobals() {
+  const logo = $('#brandLogo');
+  if (logo) logo.src = packUrl('ui.logo') || 'icons/icon-192.png';
+  document.querySelectorAll('.tabs a').forEach(a => {
+    if (!TAB_DEFAULT.has(a)) TAB_DEFAULT.set(a, a.querySelector('svg')?.outerHTML || '');
+    const u = packUrl('tab.' + a.dataset.tab);
+    const holder = a.querySelector('svg, .tabimg');
+    if (holder) holder.outerHTML = u ? `<img class="pk tabimg" src="${esc(u)}" alt="">` : TAB_DEFAULT.get(a);
+  });
+  const root = document.documentElement;
+  const bg = packUrl('ui.bg'), ld = packUrl('ui.loader');
+  root.classList.toggle('has-bg', !!bg); root.style.setProperty('--pack-bg', bg ? cssUrl(bg) : 'none');
+  root.classList.toggle('has-loader', !!ld); root.style.setProperty('--pack-loader', ld ? cssUrl(ld) : 'none');
+  root.classList.toggle('pixel', !!P.conf.pixel);
+}
+// Une image du pack qui ne charge pas : on affiche le repli prévu
+document.addEventListener('error', ev => {
+  const t = ev.target;
+  if (!(t instanceof HTMLImageElement)) return;
+  if (t.id === 'brandLogo' && !t.src.endsWith('icons/icon-192.png')) { t.src = 'icons/icon-192.png'; return; }
+  if (t.classList.contains('tabimg')) { const a = t.closest('a'); if (a && TAB_DEFAULT.get(a)) t.outerHTML = TAB_DEFAULT.get(a); return; }
+  if (t.classList.contains('pk')) { t.hidden = true; const fb = t.nextElementSibling; if (fb?.classList.contains('pkfb')) fb.hidden = false; }
+}, true);
+
+// --- Import / export du pack ---
+let jszipP = null;
+const loadJSZip = () => jszipP ||= new Promise((ok, ko) => {
+  if (window.JSZip) return ok(window.JSZip);
+  const s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+  s.onload = () => ok(window.JSZip); s.onerror = () => { jszipP = null; ko(new Error('jszip')); };
+  document.head.append(s);
+});
+const IMG_EXT = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif' };
+const ALIASES = { logo: 'ui.logo', loader: 'ui.loader', chargement: 'ui.loader', loading: 'ui.loader', fond: 'ui.bg', background: 'ui.bg', bg: 'ui.bg', wallpaper: 'ui.bg', owned: 'ui.owned', possede: 'ui.owned', possedee: 'ui.owned', setdone: 'ui.setdone', complet: 'ui.setdone', complete: 'ui.setdone', empty: 'ui.empty', vide: 'ui.empty' };
+const TYPE_ALIAS = Object.fromEntries(TYPES_FR.flatMap(([k, fr]) => [[k, 'type.' + k], [normName(fr).replace(/ /g, ''), 'type.' + k]]));
+function classify(path) {
+  const parts = path.toLowerCase().split('/').filter(Boolean);
+  const file = parts.pop() || '', base = file.replace(IMG_EXT, '');
+  const dirs = parts.join('/');
+  const variant = /shiny|chroma/.test(dirs + ' ' + base) ? 'shiny' : /\bart|artwork|official|illustration/.test(dirs) ? 'art' : 'sprite';
+  const m = base.match(/^(\d{1,4})(?:[^0-9].*)?$/);
+  if (m && +m[1] >= 1 && +m[1] <= 2000) return { sprite: variant, n: +m[1] };
+  const key = base.replace(/[\s_-]+/g, '.');
+  const k2 = (dirs.includes('tab') ? 'tab.' : dirs.includes('type') ? 'type.' : dirs.includes('deco') ? 'deco.' : '') + key;
+  for (const c of [key, k2, 'tab.' + key.replace(/^tab\.?/, ''), 'deco.' + key.replace(/^deco\.?/, '')]) if (SLOT[c] && !SLOT[c].t) return { slot: c };
+  if (ALIASES[key.replace(/\./g, '')]) return { slot: ALIASES[key.replace(/\./g, '')] };
+  const tk = TYPE_ALIAS[normName(base.replace(/^type[\s._-]*/, '')).replace(/ /g, '')];
+  if (tk) return { slot: tk };
+  return null;
+}
+async function dataUrlToBlob(u) { return (await fetch(u)).blob(); }
+async function setSlotFile(k, blob) {
+  await idb.set('packfile:' + k, blob);
+  P.conf.slots[k] = { kind: 'file' };
+}
+async function addLocalSprite(kind, n, blob) {
+  await idb.set('packsprite:' + kind + ':' + n, blob);
+  const arr = new Set(P.local[kind] || []); arr.add(n); P.local[kind] = [...arr].sort((a, b) => a - b);
+}
+async function importPackFiles(files, onProg) {
+  const items = []; let manifest = null;
+  for (const f of files) {
+    if (/\.zip$/i.test(f.name)) {
+      const JSZip = await loadJSZip();
+      const zip = await JSZip.loadAsync(f);
+      for (const [path, entry] of Object.entries(zip.files)) {
+        if (entry.dir || /(^|\/)(__MACOSX|\.)/.test(path)) continue;
+        if (/(^|\/)pack\.json$/i.test(path)) { try { manifest = { data: JSON.parse(await entry.async('string')), zip }; } catch {} continue; }
+        if (IMG_EXT.test(path)) items.push({ path, get: async () => new Blob([await entry.async('arraybuffer')], { type: MIME[path.split('.').pop().toLowerCase()] || 'image/png' }) });
+      }
+    } else if (/\.json$/i.test(f.name)) {
+      try { manifest = { data: JSON.parse(await f.text()) }; } catch { throw new Error('json'); }
+    } else if (f.type.startsWith('image/') || IMG_EXT.test(f.name)) {
+      items.push({ path: f.webkitRelativePath || f.name, get: async () => f });
+    }
+  }
+  let slots = 0, sprites = 0; const ignored = [];
+  if (manifest) {
+    const m = manifest.data || {};
+    if (m.format && m.format !== 'pokeloupe-pack') throw new Error('format');
+    if (typeof m.name === 'string') P.conf.name = m.name.slice(0, 60);
+    if (typeof m.pixelArt === 'boolean') P.conf.pixel = m.pixelArt;
+    for (const [k, v] of Object.entries(m.slots || {})) {
+      if (v === '' || v == null) continue;
+      if (!SLOT[k]) { ignored.push(k); continue; }
+      if (typeof v === 'string' && okUrl(v.replace(/\{(dex|dex3|dex4|name|name_fr)\}/g, '1'))) { P.conf.slots[k] = { kind: 'url', v }; await idb.del('packfile:' + k); slots++; }
+      else if (v && typeof v.data === 'string' && okUrl(v.data) && !SLOT[k].t) { await setSlotFile(k, await dataUrlToBlob(v.data)); slots++; }
+      else if (v && typeof v.file === 'string' && manifest.zip?.file(v.file) && !SLOT[k].t) { const e = manifest.zip.file(v.file); await setSlotFile(k, new Blob([await e.async('arraybuffer')], { type: MIME[v.file.split('.').pop().toLowerCase()] || 'image/png' })); slots++; }
+      else ignored.push(k);
+    }
+    for (const [kind, map] of Object.entries(m.localSprites || {})) {
+      if (!['sprite', 'shiny', 'art'].includes(kind)) continue;
+      for (const [n, u] of Object.entries(map || {})) if (/^\d+$/.test(n) && okUrl(u) && u.startsWith('data:')) { await addLocalSprite(kind, +n, await dataUrlToBlob(u)); sprites++; }
+    }
+  }
+  let i = 0;
+  for (const it of items) {
+    onProg?.(++i, items.length);
+    const c = classify(it.path);
+    if (!c) { ignored.push(it.path.split('/').pop()); continue; }
+    const blob = await it.get();
+    if (blob.size > 8e6) { ignored.push(it.path.split('/').pop() + ' (trop lourde)'); continue; }
+    if (c.slot) { await setSlotFile(c.slot, blob); slots++; }
+    else { await addLocalSprite(c.sprite, c.n, blob); sprites++; }
+  }
+  await savePackConf(); await idb.set('packsprites', P.local);
+  return { slots, sprites, ignored };
+}
+const blobToDataUrl = b => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); });
+async function exportPack() {
+  const out = { format: 'pokeloupe-pack', version: 1, name: P.conf.name || 'Mon pack', pixelArt: !!P.conf.pixel, slots: {}, localSprites: {} };
+  for (const [k, s] of Object.entries(P.conf.slots || {})) {
+    if (s.kind === 'url') out.slots[k] = s.v;
+    if (s.kind === 'file') { const b = await idb.get('packfile:' + k); if (b) out.slots[k] = { data: await blobToDataUrl(b) }; }
+  }
+  for (const kind of ['sprite', 'shiny', 'art']) for (const n of P.local[kind] || []) {
+    const b = await idb.get('packsprite:' + kind + ':' + n); if (!b) continue;
+    (out.localSprites[kind] ||= {})[n] = await blobToDataUrl(b);
+  }
+  return new Blob([JSON.stringify(out)], { type: 'application/json' });
+}
+async function resetPack(keys) {
+  const all = keys || Object.keys(P.conf.slots || {});
+  for (const k of all) { delete P.conf.slots[k]; await idb.del('packfile:' + k); }
+  if (!keys) {
+    for (const kind of ['sprite', 'shiny', 'art']) for (const n of P.local[kind] || []) await idb.del('packsprite:' + kind + ':' + n);
+    P.local = { sprite: [], shiny: [], art: [] }; P.conf = { name: '', pixel: false, slots: {} };
+    await idb.set('packsprites', P.local);
+  }
+  await savePackConf();
+}
+async function refreshPack() { await loadPack(); applyPackGlobals(); }
+
 // ---------- Rendu de cartes ----------
 function tileHtml(c, { owned = 0, miss = false } = {}) {
   const im = imgOf(c);
-  return `<button class="tile${miss ? ' miss' : ''}" data-card="${esc(c.id)}"><div class="im">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : ''}</div>${owned ? `<span class="badge">×${owned}</span>` : ''}<span class="t">${esc(c.name)}</span><span class="n">${esc(c.localId ?? '')}</span></button>`;
+  return `<button class="tile${miss ? ' miss' : ''}" data-card="${esc(c.id)}"><div class="im">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : ''}</div>${owned ? `<span class="badge">${ownedBadgeImg()}×${owned}</span>` : ''}<span class="t">${esc(c.name)}</span><span class="n">${esc(c.localId ?? '')}</span></button>`;
 }
 
 // ---------- Vues ----------
@@ -378,7 +626,7 @@ function viewScan() {
   view.innerHTML = `
   <label class="bigscan" id="drop">
     <input type="file" accept="image/*" capture="environment" id="shot" aria-label="Photographier une carte">
-    <div id="shotPrev"><span id="scanFan"></span><span class="camball">${ic('camera')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
+    <div id="shotPrev"><span id="scanFan"></span><span class="camball">${slotHtml('deco.scan', ic('camera'), 'campk')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
   </label>
   <div class="status" id="ocrSt" role="status"></div>
   <div class="panel" style="margin-top:12px">
@@ -393,7 +641,7 @@ function viewScan() {
   </div>
   <h2 id="resTitle" class="h" hidden>Résultats</h2>
   <div class="grid" id="res"></div>
-  <h2 class="h">${ic('grade')} Pré-grading (IA)</h2>
+  <h2 class="h">${hic('deco.grade', 'grade')} Pré-grading (IA)</h2>
   <div class="panel">
     <div class="pg">
       <label class="pgslot" id="pgF"><input type="file" accept="image/*" capture="environment" aria-label="Photo du recto"><span>Recto</span></label>
@@ -622,6 +870,8 @@ async function openCard(id) {
   let card;
   try { card = await getCard(id); } catch {}
   if (!card) { body.innerHTML = '<p class="empty">Carte introuvable ou hors ligne.</p>'; return; }
+  const dexNums = await prepareDexFor(card).catch(() => []);
+  let shiny = false;
   const vars = variantsOf(card);
   const ownedVar = vars.find(([v]) => S.coll[ownedKey(card.id, v)]);
   let variant = ownedVar ? ownedVar[0] : vars[0][0];
@@ -637,7 +887,7 @@ async function openCard(id) {
       <div class="cardhead">
         ${big ? `<div class="cardimg${variant === 'reverse' || variant === 'holo' ? ' foil' : ''}"><img src="${esc(big)}" alt="${esc(card.name)}"></div>` : '<div></div>'}
         <div>
-          <h3 id="sheetTitle">${esc(card.name)}</h3>
+          <h3 id="sheetTitle">${dexNums[0] && spriteSrc('pkm.sprite', dexNums[0]) ? `<img class="pk tsprite" src="${esc(spriteSrc('pkm.sprite', dexNums[0]))}" alt=""><span class="pkfb" hidden></span>` : ''}${esc(card.name)}</h3>
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small" style="margin-top:4px">${card.rarity ? `<span class="rar">${ic('star')} ${esc(card.rarity)}</span>` : ''}${card.illustrator ? ' ill. ' + esc(card.illustrator) : ''}</div>
           ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
@@ -653,6 +903,7 @@ async function openCard(id) {
         <div><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
       </div>
       ${p.value == null ? '<p class="small">Pas encore de prix pour cette carte (sortie récente ou pas listée).</p>' : ''}
+      ${pokedexHtml(dexNums, shiny)}
       <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
       <h2 class="h">${ic('binder')} Dans mon classeur</h2>
@@ -678,6 +929,7 @@ async function openCard(id) {
       if (b[0] === today() && a[0] === daysAgo(1)) el.innerHTML = `Aujourd'hui : ${chgHtml(pct(b[1], a[1]))} (hier ${eur(a[1])})`;
     }).catch(() => {});
     $('#var')?.addEventListener('change', ev => { variant = ev.target.value; render(); });
+    $('#shinyBtn')?.addEventListener('click', () => { shiny = !shiny; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
     $('#qm').addEventListener('click', () => setQty(qty - 1));
     $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast('Ajoutée au classeur'); });
@@ -720,7 +972,8 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   flame: '<path d="M12 21c-4 0-7-2.8-7-6.6 0-3.1 2.2-5 3.6-7 .3 1.7 1.2 2.9 2.4 3.4C11 7.4 12.4 5 15 3c-.3 2.9 1 4.6 2.3 6.3C18.4 10.8 19 12.4 19 14.4 19 18.2 16 21 12 21z"/>',
   clock: '<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/>',
-  grade: '<path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>'
+  grade: '<path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>',
+  paw: '<path d="M12 13c-3 0-6 3.2-6 5.6 0 1.5 1.3 2.4 2.8 2.4 1.2 0 2-.6 3.2-.6s2 .6 3.2.6c1.5 0 2.8-.9 2.8-2.4 0-2.4-3-5.6-6-5.6zM6.5 11a2 2.4 0 1 0 0-4.8 2 2.4 0 0 0 0 4.8zM17.5 11a2 2.4 0 1 0 0-4.8 2 2.4 0 0 0 0 4.8zM9.5 7.5a2 2.5 0 1 0 0-5 2 2.5 0 0 0 0 5zM14.5 7.5a2 2.5 0 1 0 0-5 2 2.5 0 0 0 0 5z"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const hueFor = p => Math.round(Math.max(0, Math.min(100, p)) * 1.2); // 0 % rouge → 100 % vert
@@ -730,6 +983,195 @@ function ring(p, size = 92) {
 }
 const VAR_LBL = { holo: 'Holo', reverse: 'Reverse', firstEdition: '1re éd.' };
 const trendOf = e => { const h = e.hist || []; const old = h.find(x => x[0] >= daysAgo(30) && x[0] < today()); return old && e.value ? pct(e.value, old[1]) : null; };
+
+// --- Réglages : pack graphique ---
+const packOpen = new Set(['Interface']);
+function slotPreview(s) {
+  if (s.t) { const d = dexInfo(25); const u = spriteSrc(s.k, 25); return u ? `<img class="pk" src="${esc(u)}" alt=""><span class="pkfb" hidden>${dexDisc(d, 44)}</span>` : dexDisc(d, 44); }
+  const fb = s.k.startsWith('tab.') ? ic({ scan: 'scan', classeur: 'binder', extensions: 'grid', reglages: 'key' }[s.k.slice(4)]) : s.k.startsWith('type.') ? `<span class="tdot" style="--tc:${TYPE_COLORS[s.k.slice(5)]}"></span>` : '<span class="muted">—</span>';
+  return slotHtml(s.k, fb, '');
+}
+function slotStatus(s) {
+  const c = P.conf.slots?.[s.k];
+  if (s.t) {
+    const n = (P.local[SPRITE_VARIANTS[s.k]] || []).length;
+    const parts = [];
+    if (c?.kind === 'url') parts.push('Modèle : ' + c.v);
+    if (n) parts.push(n + ' fichier' + (n > 1 ? 's' : '') + ' sur l\'appareil');
+    return parts.length ? parts.join(' · ') : 'Vide : disque coloré par défaut';
+  }
+  if (!c) return 'Design de base';
+  return c.kind === 'file' ? 'Fichier sur l\'appareil' : 'Adresse : ' + c.v;
+}
+function packSectionHtml() {
+  const groups = [...new Set(PACK_SLOTS.map(s => s.g))];
+  const filled = s => !!P.conf.slots?.[s.k] || (s.t && (P.local[SPRITE_VARIANTS[s.k]] || []).length);
+  return `
+    <h2 class="h">${ic('layers')} Pack graphique</h2>
+    <div class="panel" id="packPanel">
+      <p class="small" style="margin-top:0">Tes propres images pour l'interface. Elles restent sur cet appareil, ou sont chargées depuis les adresses que tu indiques : rien n'est envoyé sur GitHub. Un emplacement vide garde le design de base.</p>
+      <div class="row">
+        <input class="grow" type="text" id="pkName" maxlength="60" placeholder="Nom du pack" value="${esc(P.conf.name || '')}" aria-label="Nom du pack">
+        <label class="toggle"><input type="checkbox" id="pkPixel" ${P.conf.pixel ? 'checked' : ''}> Pixel art net</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="btn main grow" style="position:relative">${ic('save')} Importer (.zip, images, pack.json)<input type="file" id="pkImport" multiple accept=".zip,.json,application/json,application/zip,image/*" style="position:absolute;inset:0;opacity:0"></label>
+        <button id="pkExport" class="grow">Exporter le pack</button>
+        <button id="pkReset" class="grow">Tout réinitialiser</button>
+      </div>
+      <p class="small" id="pkSt" role="status" style="margin:8px 0 0"></p>
+      ${groups.map(g => {
+        const ss = PACK_SLOTS.filter(s => s.g === g);
+        return `<details class="pkgroup" data-g="${esc(g)}" ${packOpen.has(g) ? 'open' : ''}><summary>${esc(g)} <span class="cnt">${ss.filter(filled).length}/${ss.length}</span></summary>
+          ${ss.map(s => `<div class="slotrow" data-k="${s.k}">
+            <span class="sprev">${slotPreview(s)}</span>
+            <span class="sinfo"><b>${esc(s.l)}</b><span class="small sst">${esc(slotStatus(s))}</span>${s.h ? `<span class="small">${esc(s.h)}</span>` : ''}</span>
+            <span class="sact">
+              <label class="btn sm" style="position:relative">${s.t ? 'Fichiers' : 'Fichier'}<input type="file" accept="image/*" ${s.t ? 'multiple' : ''} data-file style="position:absolute;inset:0;opacity:0" aria-label="Choisir ${s.t ? 'des fichiers' : 'un fichier'} pour ${esc(s.l)}"></label>
+              <button class="sm" type="button" data-url>${s.t ? 'Modèle' : 'Adresse'}</button>
+              ${filled(s) ? `<button class="sm" type="button" data-clear aria-label="Retirer ${esc(s.l)}">✕</button>` : ''}
+            </span>
+            <form class="surl" hidden><input type="text" inputmode="url" placeholder="${s.t ? 'https://…/{dex}.png' : 'https://…/image.png'}" value="${esc(P.conf.slots?.[s.k]?.kind === 'url' ? P.conf.slots[s.k].v : '')}" aria-label="Adresse pour ${esc(s.l)}"><button class="sm main" type="submit">OK</button></form>
+            ${s.t ? '<span class="small shelp">Variables : {dex} = 25, {dex3} = 025, {dex4} = 0025, {name} = nom anglais, {name_fr} = nom français. Fichiers : nommés par numéro (25.png, 025.png…).</span>' : ''}
+          </div>`).join('')}
+        </details>`;
+      }).join('')}
+      <p class="small" style="margin:10px 0 0">Mode d'emploi détaillé : fichier PACK.md du projet.</p>
+    </div>`;
+}
+async function bindPackSection(rerender) {
+  const st = t => { const el = $('#pkSt'); if (el) el.textContent = t; };
+  const after = async msg => { await refreshPack(); await rerender(); if (msg) { const el = $('#pkSt'); if (el) el.textContent = msg; } };
+  $('#packPanel').querySelectorAll('details.pkgroup').forEach(d => d.addEventListener('toggle', () => { d.open ? packOpen.add(d.dataset.g) : packOpen.delete(d.dataset.g); }));
+  $('#pkName').addEventListener('change', async ev => { P.conf.name = ev.target.value.trim().slice(0, 60); await savePackConf(); });
+  $('#pkPixel').addEventListener('change', async ev => { P.conf.pixel = ev.target.checked; await savePackConf(); applyPackGlobals(); });
+  $('#pkImport').addEventListener('change', async ev => {
+    const files = [...ev.target.files]; ev.target.value = '';
+    if (!files.length) return;
+    st('Import en cours…');
+    try {
+      const r = await importPackFiles(files, (i, n) => st(`Import… ${i}/${n}`));
+      await after(`Importé : ${r.slots} emplacement${r.slots > 1 ? 's' : ''}, ${r.sprites} sprite${r.sprites > 1 ? 's' : ''}.${r.ignored.length ? ' Non reconnus : ' + r.ignored.slice(0, 8).join(', ') + (r.ignored.length > 8 ? '…' : '') : ''}`);
+    } catch (e) { st(e?.message === 'jszip' ? 'Impossible de charger le module .zip (connexion ?).' : e?.message === 'format' ? 'Ce fichier JSON n\'est pas un pack PokéLoupe.' : 'Import impossible : fichier illisible.'); }
+  });
+  $('#pkExport').addEventListener('click', async () => {
+    st('Préparation de l\'export…');
+    const blob = await exportPack();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `pack-${normName(P.conf.name || 'pokeloupe').replace(/ /g, '-') || 'pokeloupe'}.json`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    st(`Export prêt (${(blob.size / 1e6).toFixed(1).replace('.', ',')} Mo).`);
+  });
+  const rb = $('#pkReset');
+  rb.addEventListener('click', async () => {
+    if (rb.dataset.c !== '1') { rb.dataset.c = '1'; rb.textContent = 'Confirmer la réinitialisation'; setTimeout(() => { if (rb.isConnected) { rb.dataset.c = ''; rb.textContent = 'Tout réinitialiser'; } }, 4000); return; }
+    await resetPack(); await after('Pack réinitialisé : design de base.');
+  });
+  $('#packPanel').querySelectorAll('.slotrow').forEach(row => {
+    const k = row.dataset.k, s = SLOT[k];
+    row.querySelector('[data-file]').addEventListener('change', async ev => {
+      const files = [...ev.target.files]; ev.target.value = '';
+      if (!files.length) return;
+      if (s.t) {
+        let n = 0; const bad = [];
+        for (const f of files) { const m = f.name.match(/^(\d{1,4})/); if (m && f.size <= 8e6) { await addLocalSprite(SPRITE_VARIANTS[k], +m[1], f); n++; } else bad.push(f.name); }
+        await idb.set('packsprites', P.local);
+        await after(`${n} fichier${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}.${bad.length ? ' Ignorés (pas de numéro au début du nom) : ' + bad.slice(0, 5).join(', ') : ''}`);
+      } else {
+        if (files[0].size > 8e6) { st('Image trop lourde (8 Mo max).'); return; }
+        await setSlotFile(k, files[0]); await savePackConf(); await after(`${s.l} : image enregistrée.`);
+      }
+    });
+    const form = row.querySelector('.surl');
+    row.querySelector('[data-url]').addEventListener('click', () => { form.hidden = !form.hidden; if (!form.hidden) form.querySelector('input').focus(); });
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const v = form.querySelector('input').value.trim();
+      if (!v) { if (P.conf.slots[k]?.kind === 'url') delete P.conf.slots[k]; await savePackConf(); return after(); }
+      if (!okUrl(v.replace(/\{(dex|dex3|dex4|name|name_fr)\}/g, '1'))) { st('Adresse invalide : elle doit commencer par https://'); return; }
+      if (!s.t) await idb.del('packfile:' + k);
+      P.conf.slots[k] = { kind: 'url', v }; await savePackConf(); await after(`${s.l} : adresse enregistrée.`);
+    });
+    row.querySelector('[data-clear]')?.addEventListener('click', async () => {
+      if (s.t) { const kind = SPRITE_VARIANTS[k]; for (const n of P.local[kind] || []) await idb.del('packsprite:' + kind + ':' + n); P.local[kind] = []; await idb.set('packsprites', P.local); }
+      await resetPack([k]); await after(`${s.l} : retour au design de base.`);
+    });
+  });
+}
+
+// --- Classeur : vue « Par Pokémon » ---
+let pokSel = null;
+function pocketHtml(e) {
+  const t = trendOf(e);
+  const im = e.image ? safeImg(e.image + '/high.webp') : '';
+  const foil = e.variant === 'reverse' || e.variant === 'holo' ? ' foil' : '';
+  const price = `<span class="price ${t == null ? '' : t >= 0 ? 'up' : 'down'}">${t != null ? (t >= 0 ? '▲' : '▼') + ' ' : ''}${eur(e.value)}</span>`;
+  return `<button class="pocket${foil}" data-card="${esc(e.id)}"><span class="pimg">${im ? `<img loading="lazy" src="${esc(im)}" alt="${esc(e.name)}">` : ''}${e.qty > 1 ? `<span class="badge">${ownedBadgeImg()}×${e.qty}</span>` : ''}${VAR_LBL[e.variant] ? `<span class="vtag">${VAR_LBL[e.variant]}</span>` : ''}</span><span class="pname">${esc(e.name)}</span>${price}</button>`;
+}
+const ownedBadgeImg = () => packUrl('ui.owned') ? `<img class="pk bimg" src="${esc(packUrl('ui.owned'))}" alt="">` : '';
+async function drawPokemon(box, rows) {
+  box.className = 'dexwrap';
+  box.innerHTML = '<p class="empty"><span class="spin"></span> Classement par Pokémon…</p>';
+  DEX = await getDex();
+  if (!DEX) { box.innerHTML = '<p class="empty">Données Pokédex indisponibles (connexion ?).</p>'; return; }
+  const groups = new Map();
+  for (const e of rows) { const n = entryDex(e)[0] ?? 0; if (!groups.has(n)) groups.set(n, []); groups.get(n).push(e); }
+  const nums = [...groups.keys()].filter(n => n > 0).sort((a, b) => a - b);
+  if (hasSprites('pkm.sprite')) await ensureSprites('pkm.sprite', nums);
+  if (pokSel != null && groups.has(pokSel)) {
+    const list = groups.get(pokSel), d = pokSel ? dexInfo(pokSel) : null;
+    const val = list.reduce((a, e) => a + (e.value || 0) * e.qty, 0), qty = list.reduce((a, e) => a + e.qty, 0);
+    box.innerHTML = `
+      <button class="backlink" type="button" id="pokBack">${ic('back')} Tous les Pokémon</button>
+      <div class="pdx panel">
+        <div class="pdx-sprite">${d ? spriteHtml('pkm.sprite', d, 88) : `<span class="disc" style="--s:88px;background:var(--card2);color:var(--mute)">?</span>`}</div>
+        <div><div class="pdx-name"><b>${esc(d ? d.fr : 'Dresseurs, Énergies et autres')}</b>${d ? ` <span class="small">#${String(d.n).padStart(3, '0')}</span>` : ''}</div>
+        ${d ? `<div class="small">${esc(d.genus)}</div><div class="tchips">${typeChips(d)}</div>` : ''}
+        <div class="small" style="margin-top:6px">${qty} carte${qty > 1 ? 's' : ''} · ${eur(val)}</div></div>
+      </div>
+      <div class="binder" style="margin-top:12px">${list.sort((a, b) => (b.value || 0) - (a.value || 0)).map(pocketHtml).join('')}</div>`;
+    $('#pokBack').addEventListener('click', () => { pokSel = null; drawPokemon(box, rows); });
+    return;
+  }
+  pokSel = null;
+  const tile = n => {
+    const list = groups.get(n), d = n ? dexInfo(n) : null;
+    const val = list.reduce((a, e) => a + (e.value || 0) * e.qty, 0), qty = list.reduce((a, e) => a + e.qty, 0);
+    return `<button class="dextile" type="button" data-dex="${n}"><span class="dt-sprite">${d ? spriteHtml('pkm.sprite', d, 72) : '<span class="disc" style="--s:72px;background:var(--card2);color:var(--mute)">+</span>'}</span><span class="dt-name">${esc(d ? d.fr : 'Autres')}</span><span class="small">${d ? '#' + String(d.n).padStart(3, '0') + ' · ' : ''}${qty} carte${qty > 1 ? 's' : ''}</span><span class="price">${eur(val)}</span></button>`;
+  };
+  box.innerHTML = `<p class="small" style="margin:0 0 8px">${nums.length} Pokémon différent${nums.length > 1 ? 's' : ''} dans ton classeur${hasSprites('pkm.sprite') ? '' : ' · ajoute tes sprites dans Réglages → Pack graphique'}.</p>
+    <div class="dexgrid">${[...nums, ...(groups.has(0) ? [0] : [])].map(tile).join('')}</div>`;
+  box.querySelectorAll('.dextile').forEach(b => b.addEventListener('click', () => { pokSel = +b.dataset.dex; drawPokemon(box, rows); window.scrollTo({ top: box.offsetTop - 80 }); }));
+}
+
+// --- Fiche carte : bloc Pokédex ---
+async function prepareDexFor(card) {
+  DEX = await getDex();
+  const nums = DEX ? dexOf(card) : [];
+  for (const v of ['pkm.sprite', 'pkm.shiny', 'pkm.art']) if (nums.length && hasSprites(v)) await ensureSprites(v, nums);
+  return nums;
+}
+function pokedexHtml(nums, shiny) {
+  if (!nums.length) return '';
+  const showShiny = shiny && hasSprites('pkm.shiny');
+  return `<h2 class="h">${hic('deco.pokemon', 'paw')} Pokédex</h2>
+    <div class="panel pokedex">
+      ${nums.map(n => {
+        const d = dexInfo(n); if (!d) return '';
+        const art = spriteSrc('pkm.art', n);
+        return `<div class="pdx">
+          <div class="pdx-sprite">${spriteHtml(showShiny ? 'pkm.shiny' : 'pkm.sprite', d, 96)}</div>
+          <div>
+            <div class="pdx-name"><b>${esc(d.fr)}</b> <span class="small">#${String(d.n).padStart(3, '0')}</span>${d.flag ? ` <span class="flag">${d.flag === 2 ? 'Fabuleux' : 'Légendaire'}</span>` : ''}</div>
+            <div class="small">${esc(d.genus)}</div>
+            <div class="tchips">${typeChips(d)}</div>
+            <div class="facts"><span>Génération <b>${d.gen}</b></span><span>Taille <b>${String(d.h).replace('.', ',')} m</b></span><span>Poids <b>${String(d.w).replace('.', ',')} kg</b></span></div>
+          </div>
+        </div>${art ? `<div class="pdx-art"><img class="pk" src="${esc(art)}" alt="${esc(d.fr)}" decoding="async"><span class="pkfb" hidden></span></div>` : ''}`;
+      }).join('')}
+      ${hasSprites('pkm.shiny') ? `<button type="button" class="sm" id="shinyBtn" aria-pressed="${!!showShiny}">${ic('spark')} ${showShiny ? 'Normal' : 'Chromatique'}</button>` : ''}
+      <p class="small" style="margin:8px 0 0">Données Pokédex : PokéAPI.</p>
+    </div>`;
+}
 
 // --- Classeur ---
 let collSort = 'value', collQ = '', collMode = 'grid';
@@ -757,25 +1199,25 @@ function viewColl() {
       <p class="small" style="margin:4px 0 0">${S.lastRefresh ? 'Prix mis à jour le ' + new Date(S.lastRefresh).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Prix pas encore mis à jour.'}</p>
     </section>
     ${entries.length ? `
-    <h2 class="h">${ic('binder')} Mes cartes</h2>
+    <h2 class="h">${hic('deco.classeur', 'binder')} Mes cartes</h2>
     <div class="toolbar">
       <label class="search grow">${ic('search')}<input type="search" id="cq" placeholder="Nom, extension…" value="${esc(collQ)}" aria-label="Filtrer le classeur"></label>
       <select id="cs" aria-label="Trier">
         <option value="value">Plus chères</option><option value="recent">Ajout récent</option><option value="name">Nom</option><option value="set">Extension</option><option value="gain">Plus forte hausse</option><option value="loss">Plus forte baisse</option>
       </select>
       <div class="seg mini" role="group" aria-label="Affichage">
-        <button type="button" data-m="grid" aria-pressed="${collMode === 'grid'}" aria-label="Classeur (images)">${ic('grid')}</button><button type="button" data-m="list" aria-pressed="${collMode === 'list'}" aria-label="Liste">${ic('list')}</button>
+        <button type="button" data-m="grid" aria-pressed="${collMode === 'grid'}" aria-label="Classeur (images)">${ic('grid')}</button><button type="button" data-m="list" aria-pressed="${collMode === 'list'}" aria-label="Liste">${ic('list')}</button><button type="button" data-m="pokemon" aria-pressed="${collMode === 'pokemon'}" aria-label="Par Pokémon">${ic('paw')}</button>
       </div>
     </div>
     <div id="clist" style="margin-top:12px"></div>` : `
     <div class="empty-hero">
-      <div class="stack"><span></span><span></span><span></span></div>
+      ${packUrl('ui.empty') ? `<img class="pk emptyimg" src="${esc(packUrl('ui.empty'))}" alt=""><span class="pkfb" hidden><span class="stack"><span></span><span></span><span></span></span></span>` : '<div class="stack"><span></span><span></span><span></span></div>'}
       <h2>Ton classeur est vide</h2>
       <p class="muted">Scanne tes cartes : elles s'affichent ici avec leur vraie image, leur prix et leur évolution.</p>
       <a class="btn main big" href="#scan">${ic('camera')} Scanner ma première carte</a>
     </div>`}`;
   priceWidget($('#tchart'), async () => S.totals, { range: '1M', note: 'Valeur totale, enregistrée chaque jour où tu ouvres l\'appli.' });
-  if (!entries.length) { featured().then(u => { const st = view.querySelector('.stack'); if (st && u.length) st.outerHTML = `<div class="fan-empty">${fanHtml(u)}</div>`; }); return; }
+  if (!entries.length) { if (packUrl('ui.empty')) return; featured().then(u => { const st = view.querySelector('.stack'); if (st && u.length) st.outerHTML = `<div class="fan-empty">${fanHtml(u)}</div>`; }); return; }
   $('#cs').value = collSort;
   const draw = () => {
     const q = norm(collQ);
@@ -783,19 +1225,20 @@ function viewColl() {
     const cmp = { value: (a, b) => (b.value || 0) * b.qty - (a.value || 0) * a.qty, recent: (a, b) => b.added - a.added, name: (a, b) => a.name.localeCompare(b.name, 'fr'), set: (a, b) => (a.setName || '').localeCompare(b.setName || '', 'fr') || parseInt(a.localId) - parseInt(b.localId), gain: (a, b) => (trendOf(b) ?? -1e9) - (trendOf(a) ?? -1e9), loss: (a, b) => (trendOf(a) ?? 1e9) - (trendOf(b) ?? 1e9) }[collSort];
     rows.sort(cmp);
     const box = $('#clist');
+    if (collMode === 'pokemon') return drawPokemon(box, rows);
     box.className = collMode === 'grid' ? 'binder' : 'list';
     box.innerHTML = rows.map(e => {
       const t = trendOf(e);
       const im = e.image ? safeImg(e.image + (collMode === 'grid' ? '/high.webp' : '/low.webp')) : '';
       const foil = e.variant === 'reverse' || e.variant === 'holo' ? ' foil' : '';
       const price = `<span class="price ${t == null ? '' : t >= 0 ? 'up' : 'down'}">${t != null ? (t >= 0 ? '▲' : '▼') + ' ' : ''}${eur(e.value)}</span>`;
-      if (collMode === 'grid') return `<button class="pocket${foil}" data-card="${esc(e.id)}"><span class="pimg">${im ? `<img loading="lazy" src="${esc(im)}" alt="${esc(e.name)}">` : ''}${e.qty > 1 ? `<span class="badge">×${e.qty}</span>` : ''}${VAR_LBL[e.variant] ? `<span class="vtag">${VAR_LBL[e.variant]}</span>` : ''}</span><span class="pname">${esc(e.name)}</span>${price}</button>`;
+      if (collMode === 'grid') return pocketHtml(e);
       return `<button class="item" data-card="${esc(e.id)}">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : '<span class="ph"></span>'}<span><span class="nm" style="display:block">${esc(e.name)}${e.qty > 1 ? ' ×' + e.qty : ''}</span><span class="sb" style="display:block">${esc(e.setName || '')} · ${esc(e.localId || '')}${e.official ? '/' + e.official : ''}${VAR_LBL[e.variant] ? ' · ' + VAR_LBL[e.variant] : ''}</span></span><span class="pr">${price}<small>${t != null ? chgHtml(t) + ' 30 j' : ''}</small></span></button>`;
     }).join('') || '<p class="empty">Aucune carte ne correspond.</p>';
   };
   $('#cq').addEventListener('input', ev => { collQ = ev.target.value; draw(); });
   $('#cs').addEventListener('change', ev => { collSort = ev.target.value; draw(); });
-  view.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => { collMode = b.dataset.m; idb.set('collMode', collMode); view.querySelectorAll('[data-m]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
+  view.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => { collMode = b.dataset.m; pokSel = null; idb.set('collMode', collMode); view.querySelectorAll('[data-m]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   draw();
 }
 
@@ -812,13 +1255,13 @@ async function viewSets() {
     const have = perSet.get(s.id) || 0, off = s.cardCount?.official || s.cardCount?.total || 0;
     const p = off ? Math.min(100, have / off * 100) : 0, h = hueFor(p);
     const lg = s.logo ? safeImg(s.logo + '.webp') : '';
-    return `<a class="set${p >= 100 ? ' done' : ''}" href="#set-${encodeURIComponent(s.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(s.id.toUpperCase())}</span>`}</span><span><span class="nm">${esc(s.name)}${p >= 100 ? ' ' + ic('star', 'gold') : ''}</span><span class="small" style="display:block">${have}/${off} cartes${have && p < 100 ? ` · il en manque <b>${Math.max(0, off - have)}</b>` : ''}</span><span class="bar"><i style="width:${p}%;background:hsl(${h} 72% 46%)"></i></span></span>${have ? `<span class="pct" style="color:hsl(${h} 72% 40%)">${Math.floor(p)}%</span>` : ''}</a>`;
+    return `<a class="set${p >= 100 ? ' done' : ''}" href="#set-${encodeURIComponent(s.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(s.id.toUpperCase())}</span>`}</span><span><span class="nm">${esc(s.name)}${p >= 100 ? ' ' + (packUrl('ui.setdone') ? `<img class="pk donebadge" src="${esc(packUrl('ui.setdone'))}" alt="Complété">` : ic('star', 'gold')) : ''}</span><span class="small" style="display:block">${have}/${off} cartes${have && p < 100 ? ` · il en manque <b>${Math.max(0, off - have)}</b>` : ''}</span><span class="bar"><i style="width:${p}%;background:hsl(${h} 72% 46%)"></i></span></span>${have ? `<span class="pct" style="color:hsl(${h} 72% 40%)">${Math.floor(p)}%</span>` : ''}</a>`;
   };
   const draw = () => {
     const q = norm(setQ);
     const list = sets.filter(s => !q || norm(s.name + ' ' + s.id).includes(q));
     const mine = list.filter(s => perSet.get(s.id));
-    $('#slist').innerHTML = (mine.length && !q ? `<h2 class="h" style="margin-top:0">${ic('star')} Mes extensions</h2>${mine.map(row).join('')}<h2 class="h">${ic('layers')} Toutes les extensions</h2>` : '') + (list.map(row).join('') || '<p class="empty">Aucune extension trouvée.</p>');
+    $('#slist').innerHTML = (mine.length && !q ? `<h2 class="h" style="margin-top:0">${hic('deco.sets', 'star')} Mes extensions</h2>${mine.map(row).join('')}<h2 class="h">${hic('deco.sets', 'layers')} Toutes les extensions</h2>` : '') + (list.map(row).join('') || '<p class="empty">Aucune extension trouvée.</p>');
   };
   $('#sq').addEventListener('input', ev => { setQ = ev.target.value; draw(); });
   draw();
@@ -846,7 +1289,7 @@ async function viewSet(id) {
     <section class="set-hero">
       ${lg ? `<img class="set-logo" src="${esc(lg)}" alt="${esc(set.name)}">` : ''}
       <div class="sh-row">
-        ${ring(p)}
+        ${ring(p)}${p >= 100 && packUrl('ui.setdone') ? `<img class="pk donebig" src="${esc(packUrl('ui.setdone'))}" alt="Set complété">` : ''}
         <div>
           <div class="sh-count"><b>${haveMain}</b>/${off}</div>
           <div>Il te manque <b>${Math.max(0, off - haveMain)}</b> carte${off - haveMain > 1 ? 's' : ''}</div>
@@ -890,6 +1333,7 @@ function viewSettings() {
       <p class="small" id="gst" style="margin:8px 0 0">${S.gkey ? 'Clé enregistrée' + (S.gmodel ? ' · modèle ' + esc(S.gmodel) : '') + '.' : 'Aucune clé : le scan lit seulement le numéro.'}</p>
       <p class="small" style="margin:6px 0 0">La clé reste sur cet appareil. Avec l'offre gratuite, Google peut utiliser les photos envoyées pour améliorer ses modèles : n'envoie que des photos de cartes.</p>
     </div>
+    ${packSectionHtml()}
     <h2 class="h">${ic('coins')} Prix</h2>
     <div class="panel">
       <button id="refresh" style="width:100%">Mettre à jour tous les prix maintenant</button>
@@ -905,8 +1349,12 @@ function viewSettings() {
     </div>
     <h2 class="h">${ic('robot')} Robot des prix</h2>
     <div class="panel"><p class="small" style="margin:0" id="robot">…</p></div>
-    <p class="small" style="margin-top:16px">Version ${APP_VERSION}. Données cartes et prix : TCGdex (Cardmarket, TCGplayer). Appli non officielle, sans lien avec The Pokémon Company ni Cardmarket.</p>`;
+    <p class="small" style="margin-top:16px">Version ${APP_VERSION}. Données cartes et prix : TCGdex (Cardmarket, TCGplayer). Données Pokédex : PokéAPI (licence dans data/LICENSE-pokeapi.txt). Appli non officielle, sans lien avec The Pokémon Company, Nintendo, Game Freak ni Cardmarket.</p>`;
   $('#lang').value = S.lang;
+  bindPackSection(async () => { const y = scrollY; viewSettings(); scrollTo(0, y); });
+  Promise.all(['pkm.sprite', 'pkm.shiny', 'pkm.art'].map(v => hasSprites(v) ? ensureSprites(v, [25]) : null)).then(() => {
+    for (const k of ['pkm.sprite', 'pkm.shiny', 'pkm.art']) { const el = view.querySelector(`.slotrow[data-k="${k}"] .sprev`); if (el) el.innerHTML = slotPreview(SLOT[k]); }
+  });
   $('#gform').addEventListener('submit', async ev => {
     ev.preventDefault();
     const k = $('#gkey').value.trim();
@@ -968,6 +1416,8 @@ addEventListener('hashchange', route);
     S.lang = (await idb.get('lang')) || 'fr';
     S.gkey = (await idb.get('gkey')) || '';
     S.gmodel = (await idb.get('gmodel')) || null;
+    await refreshPack();
+    DEX = await getDex();
     collMode = (await idb.get('collMode')) || 'grid';
   } catch { toast('Stockage indisponible : le classeur ne sera pas enregistré'); }
   netUpd(); route();
