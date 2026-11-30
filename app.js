@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.2.1';
+const APP_VERSION = '3.2.2';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -267,21 +267,6 @@ function gErr(status, body) {
   if (status === 429) return { code: 'quota' };
   return { code: 'http', status };
 }
-async function geminiModel(force = false) {
-  if (S.gmodel && !force) return S.gmodel;
-  const r = await fetch(`${GBASE}/models?pageSize=200&key=${encodeURIComponent(S.gkey)}`);
-  if (!r.ok) throw gErr(r.status, await r.text().catch(() => ''));
-  const { models = [] } = await r.json();
-  const names = models.filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
-  const flash = names.filter(n => /flash/.test(n) && !/(image|tts|audio|live|embed|lite|robotics|computer|native)/.test(n));
-  const ver = n => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
-  const unstable = n => /preview|exp/.test(n) ? 1 : 0;
-  flash.sort((a, b) => unstable(a) - unstable(b) || ver(b) - ver(a) || a.length - b.length);
-  const pick = names.includes('gemini-flash-latest') ? 'gemini-flash-latest' : flash[0] || names.find(n => /flash/.test(n));
-  if (!pick) throw { code: 'nomodel' };
-  S.gmodel = pick; idb.set('gmodel', pick);
-  return pick;
-}
 const blobB64 = b => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(b); });
 function parseJson(t) {
   try { return JSON.parse(t); } catch {}
@@ -289,28 +274,76 @@ function parseJson(t) {
   if (a >= 0 && z > a) { try { return JSON.parse(t.slice(a, z + 1)); } catch {} }
   throw { code: 'json' };
 }
-async function gemini(prompt, blobs, retry = true) {
-  if (!S.gkey) throw { code: 'nokey' };
-  const model = await geminiModel();
-  const parts = [{ text: prompt }];
-  for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobB64(b) } });
+// Modèles testés : les « lite » répondent en 1 à 3 s et lisent bien le numéro imprimé ;
+// certains modèles « flash » réfléchissent très longtemps (plus de 40 s), d'autres ne sont plus ouverts aux nouveaux comptes.
+const AI_PREFS = {
+  id: ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'],
+  grade: ['gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest']
+};
+const AI_TIMEOUT = { id: 25000, grade: 70000, probe: 12000 };
+let aiNames = null, aiNamesKey = '';
+async function aiModels(force = false) {
+  if (aiNames && aiNamesKey === S.gkey && !force) return aiNames;
+  let r;
+  try { r = await fetch(`${GBASE}/models?pageSize=1000&key=${encodeURIComponent(S.gkey)}`); } catch { throw { code: 'net' }; }
+  if (!r.ok) throw gErr(r.status, await r.text().catch(() => ''));
+  const { models = [] } = await r.json();
+  aiNames = models.filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
+  aiNamesKey = S.gkey;
+  return aiNames;
+}
+async function aiOrder(task) {
+  const names = await aiModels();
+  const extra = names.filter(n => /flash-lite/.test(n) && !/(image|tts|audio|live|embed|preview)/.test(n));
+  const remembered = (S.gmodels || {})[task];
+  const order = [...new Set([remembered, ...AI_PREFS[task], ...extra])].filter(n => n && names.includes(n));
+  if (!order.length) throw { code: 'nomodel' };
+  return order;
+}
+async function callModel(model, parts, timeout) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), timeout);
   let r;
   try {
     r = await fetch(`${GBASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(S.gkey)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } })
     });
-  } catch { throw { code: 'net' }; }
-  if ((r.status === 404 || r.status === 400) && retry) {
-    const body = await r.text().catch(() => '');
-    if (r.status === 404 || /model/i.test(body) && !/API key/i.test(body)) { S.gmodel = null; await geminiModel(true); return gemini(prompt, blobs, false); }
-    throw gErr(r.status, body);
-  }
-  if (!r.ok) throw gErr(r.status, await r.text().catch(() => ''));
-  const d = await r.json();
-  const txt = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-  if (!txt) throw { code: 'empty' };
+  } catch (e) { clearTimeout(to); throw { code: ctl.signal.aborted ? 'timeout' : 'net', model }; }
+  if (!r.ok) { clearTimeout(to); const e = gErr(r.status, await r.text().catch(() => '')); e.model = model; throw e; }
+  const d = await r.json().catch(() => null);
+  clearTimeout(to);
+  const txt = (d?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+  if (!txt) throw { code: 'empty', model };
   return parseJson(txt);
+}
+async function gemini(prompt, blobs, task = 'id') {
+  if (!S.gkey) throw { code: 'nokey' };
+  const parts = [{ text: prompt }];
+  for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobB64(b) } });
+  let last = null;
+  for (const m of (await aiOrder(task)).slice(0, 4)) {
+    try {
+      const out = await callModel(m, parts, AI_TIMEOUT[task]);
+      if ((S.gmodels || {})[task] !== m) { S.gmodels = { ...(S.gmodels || {}), [task]: m }; idb.set('gmodels', S.gmodels); }
+      S.gmodel = (S.gmodels.id || m); 
+      return out;
+    } catch (e) {
+      last = e;
+      if (e.code === 'badkey' || e.code === 'quota') throw e;
+      // modèle lent, indisponible ou réponse vide : on passe au suivant
+    }
+  }
+  throw last || { code: 'http' };
+}
+// Vérifie la clé et trouve un modèle qui répond vite (appelé à l'enregistrement de la clé)
+async function geminiModel() {
+  await aiModels(true);
+  let last = null;
+  for (const m of (await aiOrder('id')).slice(0, 4)) {
+    try { await callModel(m, [{ text: 'Réponds uniquement {"ok":true}' }], AI_TIMEOUT.probe); S.gmodels = { ...(S.gmodels || {}), id: m }; S.gmodel = m; idb.set('gmodels', S.gmodels); idb.set('gmodel', m); return m; }
+    catch (e) { last = e; if (e.code === 'badkey' || e.code === 'quota') throw e; }
+  }
+  throw last || { code: 'nomodel' };
 }
 const aiMsg = e => ({
   nokey: 'Ajoute ta clé Gemini gratuite dans Réglages pour la reconnaissance par image.',
@@ -319,7 +352,8 @@ const aiMsg = e => ({
   net: 'Pas de connexion à l\'IA.',
   json: 'Réponse de l\'IA illisible, réessaie.',
   empty: 'L\'IA n\'a rien répondu (photo refusée ?). Réessaie avec une autre photo.',
-  nomodel: 'Aucun modèle Gemini compatible sur ta clé.'
+  nomodel: 'Aucun modèle Gemini compatible sur ta clé.',
+  timeout: 'L\'IA a mis trop de temps à répondre. Réessaie (réseau lent ?).'
 })[e?.code] || 'Erreur de l\'IA, réessaie.';
 
 async function shrink(file, max, q = 0.9) {
@@ -336,7 +370,7 @@ async function shrink(file, max, q = 0.9) {
 
 const ID_PROMPT = `Tu identifies une carte du JCC Pokémon (Pokémon TCG) sur une photo prise au téléphone.
 Lis : le nom imprimé ; le numéro de collection en bas (ex. « 025/132 », ou formats spéciaux TG05/TG30, GG12/GG70, SV045/SV094, SWSH050) ; le code ou symbole d'extension imprimé à côté (ex. MEG, ME06, SVI, PAF) ; la langue ; la rareté ; si c'est une reverse (motif brillant sur toute la carte hors illustration).
-Reconnais aussi l'illustration : si le numéro est caché ou illisible, déduis l'extension à partir de l'illustration et du nom si tu en es sûr.
+IMPORTANT : recopie le numéro EXACTEMENT tel qu'il est imprimé sur la photo (en bas à gauche sur les cartes récentes), chiffre par chiffre ; ne le remplace jamais par un numéro que tu connais d'une autre carte du même Pokémon.\nSi le numéro est caché ou illisible, mets number et total à null et déduis l'extension de l'illustration seulement si tu en es sûr.
 Réponds UNIQUEMENT avec ce JSON :
 {"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|ja|de|es|it|...", "rarity": "...", "reverse": false, "confidence": 0.9}
 Champ illisible = null. N'invente rien.`;
@@ -725,7 +759,7 @@ async function scanFile(file) {
     if (S.gkey && navigator.onLine) {
       ocrStatus('<span class="spin"></span> Reconnaissance de la carte par l\'IA…');
       try {
-        const ai = await gemini(ID_PROMPT, [await shrink(file, 1600, 0.9)]);
+        const ai = await gemini(ID_PROMPT, [await shrink(file, 1600, 0.9)], 'id');
         if (ai && ai.is_card === false) { ocrStatus('Je ne vois pas de carte Pokémon sur la photo. Recadre et réessaie.', true); return; }
         const label = [ai.name, ai.number ? ai.number + (ai.total ? '/' + ai.total : '') : '', ai.set_name || ai.set_code].filter(Boolean).join(' · ');
         ocrStatus(`Reconnue : <b>${esc(label || '?')}</b>`);
@@ -829,7 +863,7 @@ async function preGrade(fFile, bFile) {
   if (!S.gkey) { st.className = 'status err'; st.innerHTML = 'Il faut ta clé Gemini gratuite : <a href="#reglages">Réglages</a>.'; return; }
   $('#pgGo').disabled = true; st.className = 'status'; st.innerHTML = '<span class="spin"></span> Analyse recto/verso… (10 à 40 s)';
   try {
-    const d = await gemini(PG_PROMPT, [await shrink(fFile, 2000, 0.92), await shrink(bFile, 2000, 0.92)]);
+    const d = await gemini(PG_PROMPT, [await shrink(fFile, 2000, 0.92), await shrink(bFile, 2000, 0.92)], 'grade');
     st.innerHTML = '';
     showGrade(d);
   } catch (e) { st.className = 'status err'; st.textContent = aiMsg(e); }
@@ -1375,10 +1409,10 @@ function viewSettings() {
   $('#gform').addEventListener('submit', async ev => {
     ev.preventDefault();
     const k = $('#gkey').value.trim();
-    S.gkey = k; S.gmodel = null; await idb.set('gkey', k); await idb.del('gmodel');
+    S.gkey = k; S.gmodel = null; S.gmodels = {}; aiNames = null; await idb.set('gkey', k); await idb.del('gmodel'); await idb.del('gmodels');
     if (!k) { $('#gst').textContent = 'Clé supprimée.'; return; }
     $('#gst').innerHTML = '<span class="spin"></span> Vérification de la clé…';
-    try { const m = await geminiModel(true); $('#gst').textContent = `Clé valide ✓ · modèle ${m}`; }
+    try { const m = await geminiModel(); $('#gst').textContent = `Clé valide ✓ · IA prête (modèle ${m})`; }
     catch (e) { $('#gst').textContent = aiMsg(e); }
   });
   $('#lang').addEventListener('change', async e => { S.lang = e.target.value; S.sets = null; mem.clear(); await idb.set('lang', S.lang); toast(S.lang === 'fr' ? 'Cartes en français' : 'Cartes en anglais'); });
@@ -1433,6 +1467,7 @@ addEventListener('hashchange', route);
     S.lang = (await idb.get('lang')) || 'fr';
     S.gkey = (await idb.get('gkey')) || '';
     S.gmodel = (await idb.get('gmodel')) || null;
+    S.gmodels = (await idb.get('gmodels')) || {};
     await refreshPack();
     DEX = await getDex();
     collMode = (await idb.get('collMode')) || 'grid';
