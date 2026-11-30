@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.0.1';
+const APP_VERSION = '3.1.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -349,6 +349,20 @@ function tileHtml(c, { owned = 0, miss = false } = {}) {
 // ---------- Vues ----------
 const view = $('#view');
 const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, reglages: viewSettings };
+// Quelques vraies cartes de la dernière extension, pour l'ambiance
+let featuredP = null;
+function featured() {
+  return featuredP ||= (async () => {
+    const sets = await getSets();
+    for (const s of sets.slice(0, 4)) {
+      const d = await getSet(s.id).catch(() => null);
+      const withImg = (d?.cards || []).filter(c => c.image);
+      if (withImg.length >= 3) return withImg.slice(-3).map(c => imgOf(c, 'high')).filter(Boolean);
+    }
+    return [];
+  })().catch(() => []);
+}
+const fanHtml = urls => urls.length ? `<div class="fan" aria-hidden="true">${urls.slice(0, 3).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>` : '';
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'classeur';
   const tab = h.startsWith('set-') ? 'extensions' : h;
@@ -364,7 +378,7 @@ function viewScan() {
   view.innerHTML = `
   <label class="bigscan" id="drop">
     <input type="file" accept="image/*" capture="environment" id="shot" aria-label="Photographier une carte">
-    <div id="shotPrev"><span class="camball">${ic('camera')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
+    <div id="shotPrev"><span id="scanFan"></span><span class="camball">${ic('camera')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
   </label>
   <div class="status" id="ocrSt" role="status"></div>
   <div class="panel" style="margin-top:12px">
@@ -389,6 +403,7 @@ function viewScan() {
     <button class="main" id="pgGo" style="width:100%" disabled>Pré-grader</button>
     <div class="status" id="pgSt" role="status"></div>
   </div>`;
+  featured().then(u => { const f = $('#scanFan'); if (f && u.length) f.outerHTML = fanHtml(u); });
   $('#shot').addEventListener('change', e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; });
   const drop = $('#drop');
   drop.addEventListener('dragover', e => e.preventDefault());
@@ -725,8 +740,9 @@ function viewColl() {
   const ref7 = [...S.totals].reverse().find(t => t[0] <= daysAgo(7));
   const p7 = ref7 ? pct(v, ref7[1]) : null;
   const gain = buy ? v - buy : null;
+  const topImgs = entries.filter(e => e.image).sort((a, b) => (b.value || 0) - (a.value || 0)).slice(0, 3).reverse().map(e => safeImg(e.image + '/high.webp')).filter(Boolean);
   view.innerHTML = `
-    <section class="holo-hero">
+    <section class="holo-hero${topImgs.length >= 2 ? ' has-fan' : ''}">${fanHtml(topImgs)}
       <div class="hh-top"><span class="hh-lbl">${ic('coins')} Valeur du classeur</span>${p7 != null ? `<span class="pill ${p7 >= 0 ? 'up' : 'down'}">${ic(p7 >= 0 ? 'up' : 'down')} ${Math.abs(p7).toFixed(1).replace('.', ',')} % sur 7 j</span>` : ''}</div>
       <div class="hh-val">${eur(v)}</div>
       <div class="chips">
@@ -759,7 +775,7 @@ function viewColl() {
       <a class="btn main big" href="#scan">${ic('camera')} Scanner ma première carte</a>
     </div>`}`;
   priceWidget($('#tchart'), async () => S.totals, { range: '1M', note: 'Valeur totale, enregistrée chaque jour où tu ouvres l\'appli.' });
-  if (!entries.length) return;
+  if (!entries.length) { featured().then(u => { const st = view.querySelector('.stack'); if (st && u.length) st.outerHTML = `<div class="fan-empty">${fanHtml(u)}</div>`; }); return; }
   $('#cs').value = collSort;
   const draw = () => {
     const q = norm(collQ);

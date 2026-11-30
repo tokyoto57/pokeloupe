@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PokéLoupe</title>
-<meta name="theme-color" content="#d62839">
+<meta name="theme-color" content="#2a75bb">
 <meta name="description" content="Classeur Pokémon : scan, prix Cardmarket, extensions à compléter.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon.png">
@@ -19,9 +19,13 @@
 </head>
 <body>
 <header class="top">
-  <h1 id="title">PokéLoupe</h1>
+  <a class="brand" href="#classeur" aria-label="PokéLoupe, accueil">
+    <img src="icons/icon-192.png" alt="" width="36" height="36">
+    <span><b>PokéLoupe</b><small>Classeur de cartes Pokémon</small></span>
+  </a>
   <span class="net" id="net" hidden>Hors ligne</span>
 </header>
+<h1 id="title" class="ptitle">Mon classeur</h1>
 
 <main id="view"></main>
 
