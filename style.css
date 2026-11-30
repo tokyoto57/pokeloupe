@@ -1,5 +1,5 @@
 /* PokéLoupe — acrylique de slab, étiquette rouge, reflet holo. */
-:root{color-scheme:light dark;--bg:light-dark(#eef0f3,#0f1115);--card:light-dark(#fff,#181b21);--ink:light-dark(#15171c,#eceef2);--mute:light-dark(#5b6170,#9aa1ae);--line:light-dark(#d9dce2,#2a2e37);--red:#d62839;--up:light-dark(#1d7a46,#4cc98a);--down:light-dark(#b3192b,#ff6b78);--holo:linear-gradient(120deg,#ff5f6d,#ffc371 30%,#7ee8fa 60%,#c084fc)}
+:root{color-scheme:light dark;--bg:light-dark(#eef0f3,#0f1115);--card:light-dark(#fff,#181b21);--ink:light-dark(#15171c,#eceef2);--mute:light-dark(#5b6170,#9aa1ae);--line:light-dark(#d9dce2,#2a2e37);--red:#d62839;--up:light-dark(#1d9a55,#4cc98a);--down:light-dark(#b3192b,#ff6b78);--holo:linear-gradient(120deg,#ff5f6d,#ffc371 30%,#7ee8fa 60%,#c084fc)}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(72px + env(safe-area-inset-bottom))}

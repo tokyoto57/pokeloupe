@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -142,7 +142,10 @@ function lineChart(fig, series, { money = true } = {}) {
     const pts = series.filter(p => p[1] != null);
     if (W < 10) return;
     if (pts.length < 2) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">Pas encore assez de points sur cette période</text>`; return; }
-    const xs = pts.map(p => new Date(p[0]).getTime()), ys = pts.map(p => p[1]);
+    // Relevés quotidiens placés à l'heure du robot (~6h20) ; le dernier point d'aujourd'hui = maintenant
+    const td = today();
+    const xs = pts.map((p, i) => p[0].length === 10 ? (i === pts.length - 1 && p[0] === td ? Date.now() : new Date(p[0] + 'T06:20:00').getTime()) : new Date(p[0]).getTime()), ys = pts.map(p => p[1]);
+    const up = ys[ys.length - 1] >= ys[0], col = up ? '#1d9a55' : '#d62839';
     let x0 = Math.min(...xs), x1 = Math.max(...xs); if (x1 === x0) x1 = x0 + 864e5;
     let y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = (y1 - y0) * .15 || y1 * .1 || 1; y0 = Math.max(0, y0 - pad); y1 += pad;
     const L = 54, R = 10, T = 10, B = 26;
@@ -152,13 +155,13 @@ function lineChart(fig, series, { money = true } = {}) {
     const fmt = v => money ? (v >= 100 ? Math.round(v) + ' €' : v.toFixed(2).replace('.', ',') + ' €') : String(v);
     const ticks = [y0, (y0 + y1) / 2, y1].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="currentColor" opacity=".65">${fmt(v)}</text>`).join('');
     const span = x1 - x0;
-    const dl = t => new Date(t).toLocaleDateString('fr-FR', span > 300 * 864e5 ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' });
-    const nx = W > 520 ? 4 : W > 360 ? 2 : 0;
+    const dl = t => span <= 3 * 864e5 ? new Date(t).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString('fr-FR', span > 300 * 864e5 ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' });
+    const nx = span <= 3 * 864e5 ? (W > 360 ? 2 : 1) : W > 520 ? 4 : W > 360 ? 2 : 0;
     let xl = '';
     for (let i = 0; i <= nx && nx; i++) { const t = x0 + span * i / nx; xl += `<text x="${X(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === nx ? 'end' : 'middle'}" font-size="11" fill="currentColor" opacity=".65">${dl(t)}</text>`; }
     const gid = 'g' + Math.random().toString(36).slice(2, 8);
     const last = pts[pts.length - 1];
-    svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#d62839" stop-opacity=".28"/><stop offset="1" stop-color="#d62839" stop-opacity="0"/></linearGradient></defs>${ticks}<path d="${area}" fill="url(#${gid})"/><path d="${d}" fill="none" stroke="#d62839" stroke-width="2.5" stroke-linejoin="round"/>${pts.length < 16 ? pts.map((p, i) => `<circle cx="${X(xs[i])}" cy="${Y(p[1])}" r="3.5" fill="#d62839"/>`).join('') : ''}<circle cx="${X(xs[xs.length - 1])}" cy="${Y(last[1])}" r="5" fill="#d62839" stroke="#fff" stroke-width="2"/>${xl}`;
+    svg.innerHTML = `<defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>${ticks}<path d="${area}" fill="url(#${gid})"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>${pts.length < 16 ? pts.map((p, i) => `<circle cx="${X(xs[i])}" cy="${Y(p[1])}" r="3.5" fill="${col}"/>`).join('') : ''}<circle cx="${X(xs[xs.length - 1])}" cy="${Y(last[1])}" r="5" fill="${col}" stroke="#fff" stroke-width="2"/><text x="${Math.min(X(xs[xs.length - 1]), W - R)}" y="${Math.max(12, Y(last[1]) - 12)}" text-anchor="end" font-size="12" font-weight="700" fill="${col}" style="paint-order:stroke;stroke:var(--card);stroke-width:5px;stroke-linejoin:round">${up ? '▲' : '▼'} ${fmt(last[1])}</text>${xl}`;
   };
   fig._ro?.disconnect();
   fig._ro = new ResizeObserver(draw); fig._ro.observe(svg); draw();
