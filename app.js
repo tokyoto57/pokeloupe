@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.0.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -841,7 +841,7 @@ async function viewSet(id) {
       <div class="chips" style="margin-top:12px"><span class="chip">${ic('coins')} Tes cartes : <b>${eur(value)}</b></span></div>
     </section>
     <div class="seg" role="group" aria-label="Filtre" style="margin-top:14px">
-      <button data-f="all" aria-pressed="${setFilter === 'all'}">Toutes · ${cards.length}</button><button data-f="miss" aria-pressed="${setFilter === 'miss'}">Manquantes · ${cards.length - haveAll}</button><button data-f="own" aria-pressed="${setFilter === 'own'}">Possédées · ${haveAll}</button>
+      <button data-f="all" aria-pressed="${setFilter === 'all'}">Toutes <span class="cnt">${cards.length}</span></button><button data-f="miss" aria-pressed="${setFilter === 'miss'}">Manquantes <span class="cnt">${cards.length - haveAll}</span></button><button data-f="own" aria-pressed="${setFilter === 'own'}">Possédées <span class="cnt">${haveAll}</span></button>
     </div>
     <div class="grid" id="sgrid" style="margin-top:12px"></div>
     ${!cards.length ? '<p class="empty">La liste des cartes de cette extension n\'est pas encore disponible dans la base TCGdex.</p>' : ''}`;

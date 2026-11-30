@@ -149,6 +149,9 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .seg{display:flex;border:1.5px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
 .seg button{border:0;border-radius:0;flex:1;min-height:42px;font-size:14.5px;background:transparent;padding:0 6px}
 .seg button[aria-pressed=true]{background:linear-gradient(135deg,var(--red),var(--red2));color:#fff}
+.seg button{white-space:nowrap;gap:5px}
+.cnt{font-size:12px;font-weight:700;padding:1px 7px;border-radius:99px;background:rgba(127,127,160,.18)}
+.seg button[aria-pressed=true] .cnt{background:rgba(255,255,255,.25)}
 .seg.mini{flex:none}
 .seg.mini button{min-width:46px;min-height:46px}
 .seg-s button{min-height:38px;font-size:14px;padding:0 4px}
