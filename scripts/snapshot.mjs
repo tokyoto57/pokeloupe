@@ -79,7 +79,7 @@ let index = { start: today, updated: today, sets: [] };
 try { index = JSON.parse(await fs.readFile('history/index.json', 'utf8')); } catch {}
 const have = new Set(index.sets || []);
 for (const s of tracked) { try { await fs.access(path.join('history', s.id)); have.add(s.id); } catch {} }
-index.sets = [...have].sort();
+index.sets = [...have].filter(id => !/^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id)).sort();
 index.updated = today;
 index.start ||= today;
 await fs.writeFile('history/index.json', JSON.stringify(index, null, 1));
