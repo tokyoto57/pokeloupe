@@ -51,7 +51,10 @@ for (const set of tracked) {
     let c = await get(lang, '/cards/' + encodeURIComponent(id));
     let cm = c?.pricing?.cardmarket;
     if (!cm && lang !== 'en') { const en = await get('en', '/cards/' + encodeURIComponent(id)); cm = en?.pricing?.cardmarket; }
-    return [id, pick(cm, ''), pick(cm, '-holo')];
+    // Prix TCGplayer (USD) en plus : sert quand la base relie une version spéciale au mauvais produit Cardmarket
+    let tp = c?.pricing?.tcgplayer;
+    const tv = tp && ['holofoil', 'normal', 'unlimited', 'reverse-holofoil', 'reverseHolofoil'].map(k => tp[k]).find(Boolean);
+    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice)];
   });
   const file = path.join('history', set.id, month + '.json');
   let data = { days: [], cards: {} };
@@ -60,15 +63,16 @@ for (const set of tracked) {
   if (i < 0) { data.days.push(today); i = data.days.length - 1; }
   const len = data.days.length;
   let any = false;
-  for (const [id, n, r] of res) {
+  for (const [id, n, rv, u] of res) {
     cards++;
-    if (n == null && r == null && !data.cards[id]) continue;
-    const e = data.cards[id] ||= { n: [], r: [] };
-    for (const k of ['n', 'r']) { while (e[k].length < len) e[k].push(null); }
-    e.n[i] = n; e.r[i] = r;
-    if (n != null || r != null) { priced++; any = true; }
+    if (n == null && rv == null && u == null && !data.cards[id]) continue;
+    const e = data.cards[id] ||= { n: [], r: [], u: [] };
+    e.u ||= [];
+    for (const k of ['n', 'r', 'u']) { while (e[k].length < len) e[k].push(null); }
+    e.n[i] = n; e.r[i] = rv; e.u[i] = u;
+    if (n != null || rv != null || u != null) { priced++; any = true; }
   }
-  for (const e of Object.values(data.cards)) for (const k of ['n', 'r']) { while (e[k].length < len) e[k].push(null); if (e[k].every(v => v == null)) e[k] = []; }
+  for (const e of Object.values(data.cards)) for (const k of ['n', 'r', 'u']) { e[k] ||= []; while (e[k].length < len) e[k].push(null); if (e[k].every(v => v == null)) e[k] = []; }
   if (!any && !data.days.length) continue;
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify(data));

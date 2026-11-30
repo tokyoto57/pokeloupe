@@ -9,7 +9,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 const eur = v => v == null ? '–' : v.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const usd = v => v == null ? '–' : v.toLocaleString('fr-FR', { style: 'currency', currency: 'USD' });
+const usd = v => v == null ? '–' : v.toLocaleString('fr-FR', { style: 'currency', currency: 'USD', minimumFractionDigits: v >= 100 ? 0 : 2, maximumFractionDigits: v >= 100 ? 0 : 2 });
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.2.2';
+const APP_VERSION = '3.3.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -83,9 +83,26 @@ function priceOf(card, variant = 'normal') {
   const tk = { normal: ['normal', 'holofoil', 'unlimited'], holo: ['holofoil', 'normal'], reverse: ['reverseHolofoil', 'reverse-holofoil'], firstEdition: ['1stEditionHolofoil', '1stEditionNormal', '1stEdition'] }[variant] || ['normal'];
   const tv = tp && tk.map(k => tp[k]).find(Boolean);
   p.usd = num(tv?.marketPrice) ?? num(tv?.midPrice);
+  p.tpEur = p.usd != null ? Math.round(p.usd * fxUsdEur() * 100) / 100 : null;
   // La « tendance » Cardmarket est parfois aberrante (ex. 0,02 € pour une carte vendue 0,55 €) : on privilégie les moyennes de ventes réelles
-  p.value = p.avg7 ?? p.avg30 ?? p.avg1 ?? p.trend ?? p.avg ?? null;
+  const cmVal = p.avg7 ?? p.avg30 ?? p.avg1 ?? p.trend ?? p.avg ?? null;
+  // Dans la base de cartes, les versions spéciales (illustration rare, illustration spéciale…) de certaines extensions récentes
+  // sont reliées au produit Cardmarket de la carte normale : on reconnaît le cas quand TCGplayer est 5 fois plus cher (et > 2 €)
+  if (p.tpEur != null && (cmVal == null || (p.tpEur >= 2 && p.tpEur > cmVal * 5))) { p.value = p.tpEur; p.source = cmVal == null ? 'tp' : 'tp-fix'; }
+  else { p.value = cmVal; p.source = cmVal == null ? null : 'cm'; }
   return p;
+}
+// Taux de change USD → EUR (BCE, mis à jour une fois par jour ; 0,92 par défaut)
+const fxUsdEur = () => S.fx?.rate || 0.92;
+async function loadFx() {
+  try { S.fx = await idb.get('fx'); } catch {}
+  if (S.fx?.day === today() || !navigator.onLine) return;
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 8000);
+    const d = await (await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR', { signal: ctl.signal })).json();
+    const rate = Number(d?.rates?.EUR);
+    if (rate > 0.5 && rate < 1.5) { S.fx = { rate, day: today() }; idb.set('fx', S.fx); }
+  } catch {}
 }
 
 // ---------- Collection ----------
@@ -242,10 +259,14 @@ async function cardHistory(card, variant, days) {
   if (idx?.sets?.includes(setId)) {
     const months = monthsBack(days).filter(m => !idx.start || m >= idx.start.slice(0, 7));
     const files = await Promise.all(months.map(m => histMonth(setId, m)));
-    const key = variant === 'reverse' ? 'r' : 'n';
+    const useTp = priceOf(card, variant).source?.startsWith('tp');
+    const key = variant === 'reverse' ? 'r' : 'n', fx = fxUsdEur();
     for (const f of files) {
       const c = f?.cards?.[card.id]; if (!c) continue;
-      f.days.forEach((d, i) => { const v = c[key]?.[i] ?? (key === 'r' ? null : c.n?.[i]); if (v != null) pts.set(d, v); });
+      f.days.forEach((d, i) => {
+        const v = useTp ? (c.u?.[i] != null ? Math.round(c.u[i] * fx * 100) / 100 : null) : (c[key]?.[i] ?? (key === 'r' ? null : c.n?.[i]));
+        if (v != null) pts.set(d, v);
+      });
     }
   }
   // Ton suivi local (jours où l'appli a été ouverte)
@@ -253,7 +274,7 @@ async function cardHistory(card, variant, days) {
   for (const [d, v] of e?.hist || []) if (v != null && !pts.has(d)) pts.set(d, v);
   // Repères Cardmarket si l'historique est encore court
   const p = priceOf(card, variant);
-  if (pts.size < 5) for (const [d, v] of [[daysAgo(30), p.avg30], [daysAgo(7), p.avg7], [daysAgo(1), p.avg1]]) if (v != null && !pts.has(d)) pts.set(d, v);
+  if (pts.size < 5 && p.source === 'cm') for (const [d, v] of [[daysAgo(30), p.avg30], [daysAgo(7), p.avg7], [daysAgo(1), p.avg1]]) if (v != null && !pts.has(d)) pts.set(d, v);
   if (p.value != null) pts.set(today(), p.value);
   return [...pts.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
 }
@@ -942,16 +963,17 @@ async function openCard(id) {
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small" style="margin-top:4px">${card.rarity ? `<span class="rar">${ic('star')} ${esc(card.rarity)}</span>` : ''}${card.illustrator ? ' ill. ' + esc(card.illustrator) : ''}</div>
           ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
-          <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (moyenne des ventes Cardmarket sur 7 j)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span><span id="dayChg" class="small"></span></div>
+          <div class="hero" style="margin-top:10px"><span class="small">${p.source?.startsWith('tp') ? 'Prix du marché (TCGplayer, États-Unis, converti en €)' : 'Prix du marché (moyenne des ventes Cardmarket sur 7 j)'}</span><span class="v">${eur(p.value)}</span>${p.source === 'cm' ? chgHtml(pct(p.avg1 ?? p.trend, p.avg30)) + '<span class="small">sur 30 jours</span>' : ''}<span id="dayChg" class="small"></span></div>
         </div>
       </div>
-      <div class="prices">
+      ${p.source === 'tp-fix' ? `<p class="pricewarn">${ic('spark')} <span>Pour cette version, la base de cartes renvoie le prix Cardmarket de la carte normale (${eur(p.avg7 ?? p.avg30 ?? p.avg1)}). J'affiche le prix TCGplayer à la place (${usd(p.usd)}, soit ${eur(p.tpEur)}). Vérifie le prix européen exact avec le lien Cardmarket ci-dessous.</span></p>` : ''}
+      <div class="prices${p.source === 'tp-fix' ? ' dimcm' : ''}">
         <div><span>Plus bas</span><b>${eur(p.low)}</b></div>
         <div><span>Tendance</span><b>${eur(p.trend)}</b></div>
         <div><span>Moy. 1 j</span><b>${eur(p.avg1)}</b></div>
         <div><span>Moy. 7 j</span><b>${eur(p.avg7)}</b></div>
         <div><span>Moy. 30 j</span><b>${eur(p.avg30)}</b></div>
-        <div><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
+        <div class="tpcell"><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
       </div>
       ${p.value == null ? '<p class="small">Pas encore de prix pour cette carte (sortie récente ou pas listée).</p>' : ''}
       ${pokedexHtml(dexNums, shiny)}
@@ -972,7 +994,7 @@ async function openCard(id) {
         <a class="btn" href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Historique ancien (PriceCharting) ↗</a>
         ${card.set?.id ? `<a class="btn" href="#set-${encodeURIComponent(card.set.id)}" id="toSet">Voir l'extension</a>` : ''}
       </div>`;
-    priceWidget($('#cchart'), days => cardHistory(card, variant, days), { range: chartRange, note: `Prix moyen des ventes Cardmarket du jour, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
+    priceWidget($('#cchart'), days => cardHistory(card, variant, days), { range: chartRange, note: p.source?.startsWith('tp') ? 'Prix TCGplayer converti en €, relevé chaque jour par le robot PokéLoupe.' : `Prix moyen des ventes Cardmarket du jour, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
     $('#cchart').addEventListener('click', ev => { const b = ev.target.closest('[data-r]'); if (b) chartRange = b.dataset.r; });
     cardHistory(card, variant, 3).then(h => {
       const el = $('#dayChg'); if (!el || h.length < 2) return;
@@ -1470,9 +1492,17 @@ addEventListener('hashchange', route);
     S.gmodels = (await idb.get('gmodels')) || {};
     await refreshPack();
     DEX = await getDex();
+    await loadFx();
     collMode = (await idb.get('collMode')) || 'grid';
   } catch { toast('Stockage indisponible : le classeur ne sera pas enregistré'); }
   netUpd(); route();
+  // Une fois : recalcul des valeurs du classeur avec la correction des prix des versions spéciales
+  try {
+    if (!(await idb.get('mig-price-322')) && Object.keys(S.coll).length && navigator.onLine) {
+      await refreshPrices(false); await idb.set('mig-price-322', 1);
+      if ((location.hash.slice(1) || 'classeur') === 'classeur') route();
+    }
+  } catch {}
   if (Date.now() - S.lastRefresh > 20 * 36e5 && Object.keys(S.coll).length) {
     await refreshPrices(false);
     if ((location.hash.slice(1) || 'classeur') === 'classeur') route();

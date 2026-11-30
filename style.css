@@ -292,3 +292,8 @@ button.sm,.btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:12
 .aikey .ic{width:24px;height:24px;color:light-dark(#8a6400,#ffd76a);margin-top:2px}
 .aikey b{display:block}
 .status.warn{color:light-dark(#8a6400,#ffd76a)}
+
+.pricewarn{display:flex;gap:10px;align-items:flex-start;margin:12px 0 0;padding:10px 12px;border-radius:14px;background:light-dark(#fff4cc,#3a3014);border:1px solid var(--yellow);font-size:14px}
+.pricewarn .ic{color:light-dark(#8a6400,#ffd76a);margin-top:2px}
+.prices.dimcm div:not(.tpcell){opacity:.45}
+.prices.dimcm .tpcell{border-color:var(--yellow);box-shadow:0 0 0 2px rgba(255,203,5,.35)}
