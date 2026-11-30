@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.2.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -628,6 +628,8 @@ function viewScan() {
     <input type="file" accept="image/*" capture="environment" id="shot" aria-label="Photographier une carte">
     <div id="shotPrev"><span id="scanFan"></span><span class="camball">${slotHtml('deco.scan', ic('camera'), 'campk')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
   </label>
+  ${S.gkey ? '' : `<a class="aikey" href="#reglages">${ic('spark')}<span><b>Reconnaissance par image désactivée sur cet appareil</b><span class="small">Ajoute ta clé Gemini dans Réglages pour que l'appli reconnaisse la carte elle-même. Si tu utilises l'appli installée et Safari, chacun a ses propres réglages.</span></span></a>`}
+  <div class="status warn" id="aiSt" role="status" hidden></div>
   <div class="status" id="ocrSt" role="status"></div>
   <div class="panel" style="margin-top:12px">
     <form class="row" id="numForm">
@@ -682,32 +684,46 @@ function loadTesseract() {
     document.head.append(s);
   });
 }
-async function ocrNumber(url) {
+async function ocrNumber(url, onStep) {
   const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
   const T = await loadTesseract();
-  if (!ocrWorker) { ocrWorker = await T.createWorker('eng'); await ocrWorker.setParameters({ tessedit_char_whitelist: '0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ', preserve_interword_spaces: '1' }); }
-  const texts = [];
-  for (const [top, h] of [[0.86, 0.14], [0.80, 0.20]]) {
-    const c = document.createElement('canvas');
-    const sw = img.naturalWidth, sh = img.naturalHeight * h, scale = Math.min(3, 2400 / sw);
-    c.width = sw * scale; c.height = sh * scale;
-    const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.8)';
-    g.drawImage(img, 0, img.naturalHeight * top, sw, sh, 0, 0, c.width, c.height);
-    const { data } = await ocrWorker.recognize(c);
-    texts.push(data.text);
-    if (/\d{1,3}\s*\/\s*\d{2,3}/.test(data.text)) break;
+  if (!ocrWorker) {
+    ocrWorker = await T.createWorker('eng');
+    // Texte épars (le numéro est isolé), chiffres et « / » seulement
+    await ocrWorker.setParameters({ tessedit_char_whitelist: '0123456789/', tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
   }
-  const m = texts.join(' ').match(/(\d{1,3})\s*\/\s*(\d{2,3})/);
-  return m ? { number: m[1], total: m[2] } : null;
+  const W = img.naturalWidth, H = img.naturalHeight;
+  // La carte n'occupe pas toujours toute la photo (classeur, table…) : on balaie des bandes du bas vers le milieu,
+  // en entier puis par moitiés (texte plus grand pour l'OCR)
+  const passes = [];
+  for (const top of [0.82, 0.70, 0.58, 0.46, 0.34]) passes.push([0, 1, top, 0.2]);
+  for (const top of [0.80, 0.66, 0.52]) { passes.push([0, 0.55, top, 0.18]); passes.push([0.45, 1, top, 0.18]); }
+  const rx = /(\d{1,3})\s*\/\s*(\d{2,3})/;
+  for (let i = 0; i < passes.length; i++) {
+    const [x0, x1, top, h] = passes[i];
+    onStep?.(i + 1, passes.length);
+    const sx = W * x0, sw = W * (x1 - x0), sy = H * top, sh = Math.min(H - sy, H * h);
+    const scale = Math.max(1, Math.min(3, 2600 / sw));
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+    const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.9)';
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const { data } = await ocrWorker.recognize(c);
+    const m = String(data.text).match(rx);
+    if (m && +m[2] >= 10) return { number: m[1], total: m[2] };
+  }
+  return null;
 }
 
 async function scanFile(file) {
   const url = URL.createObjectURL(file);
   $('#shotPrev').innerHTML = `<img src="${url}" alt="Carte photographiée">`;
   const res = $('#res'); $('#resTitle').hidden = true; res.innerHTML = '';
+  const aiNote = $('#aiSt'); if (aiNote) { aiNote.textContent = ''; aiNote.hidden = true; }
+  const note = t => { if (aiNote) { aiNote.textContent = t; aiNote.hidden = !t; } };
   try {
     if (S.gkey && navigator.onLine) {
-      ocrStatus('<span class="spin"></span> Reconnaissance de la carte…');
+      ocrStatus('<span class="spin"></span> Reconnaissance de la carte par l\'IA…');
       try {
         const ai = await gemini(ID_PROMPT, [await shrink(file, 1600, 0.9)]);
         if (ai && ai.is_card === false) { ocrStatus('Je ne vois pas de carte Pokémon sur la photo. Recadre et réessaie.', true); return; }
@@ -717,13 +733,14 @@ async function scanFile(file) {
         const list = await matchCard(ai);
         return showMatches(list, ai);
       } catch (e) {
-        if (e?.code === 'badkey' || e?.code === 'quota') ocrStatus(esc(aiMsg(e)) + ' Je passe à la lecture du numéro…', true);
-        else ocrStatus('IA indisponible, je passe à la lecture du numéro…', true);
+        note('IA : ' + aiMsg(e) + ' Lecture du numéro à la place.');
       }
+    } else if (!S.gkey) {
+      note('Reconnaissance par l\'IA désactivée sur cet appareil (pas de clé Gemini) : lecture du numéro seulement.');
     }
-    ocrStatus((S.gkey ? '' : '') + '<span class="spin"></span> Lecture du numéro… (le 1er scan télécharge le module de lecture)');
-    const r = await ocrNumber(url);
-    if (!r) { ocrStatus('Numéro illisible. Tape-le à la main (ex. 025/132) ou cherche par nom.', true); $('#numIn').focus(); return; }
+    ocrStatus('<span class="spin"></span> Lecture du numéro… (le 1er scan télécharge le module de lecture)');
+    const r = await ocrNumber(url, (i, n) => ocrStatus(`<span class="spin"></span> Lecture du numéro… ${i}/${n}`));
+    if (!r) { ocrStatus('Numéro introuvable sur la photo. Tape-le à la main (ex. 111/103) ou cherche par nom. Astuce : cadre la carte seule, bien à plat, sans reflet sur le numéro.', true); $('#numIn').focus(); return; }
     const val = `${r.number.padStart(3, '0')}/${r.total}`;
     $('#numIn').value = val;
     ocrStatus(`Numéro lu : <b>${esc(val)}</b>. Vérifie-le puis choisis ta carte.`);

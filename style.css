@@ -287,3 +287,8 @@ button.sm,.btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:12
 .surl[hidden]{display:none}
 .surl input{min-height:42px;font-size:15px}
 .shelp{grid-column:1 / -1}
+
+.aikey{display:flex;gap:12px;align-items:flex-start;margin-top:12px;padding:12px 14px;border-radius:16px;background:light-dark(#fff4cc,#3a3014);border:1.5px solid var(--yellow);color:var(--ink);text-decoration:none}
+.aikey .ic{width:24px;height:24px;color:light-dark(#8a6400,#ffd76a);margin-top:2px}
+.aikey b{display:block}
+.status.warn{color:light-dark(#8a6400,#ffd76a)}
