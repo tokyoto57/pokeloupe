@@ -362,7 +362,7 @@ function featured() {
     return [];
   })().catch(() => []);
 }
-const fanHtml = urls => urls.length ? `<div class="fan" aria-hidden="true">${urls.slice(0, 3).map(u => `<img src="${esc(u)}" alt="" loading="lazy">`).join('')}</div>` : '';
+const fanHtml = urls => urls.length ? `<div class="fan" aria-hidden="true">${urls.slice(0, 3).map(u => `<img src="${esc(u)}" alt="" decoding="async">`).join('')}</div>` : '';
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'classeur';
   const tab = h.startsWith('set-') ? 'extensions' : h;
