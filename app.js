@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '3.0.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -364,22 +364,22 @@ function viewScan() {
   view.innerHTML = `
   <label class="bigscan" id="drop">
     <input type="file" accept="image/*" capture="environment" id="shot" aria-label="Photographier une carte">
-    <div id="shotPrev"><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
+    <div id="shotPrev"><span class="camball">${ic('camera')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
   </label>
   <div class="status" id="ocrSt" role="status"></div>
   <div class="panel" style="margin-top:12px">
     <form class="row" id="numForm">
       <input class="grow" type="text" id="numIn" placeholder="Numéro, ex. 025/132" autocomplete="off" aria-label="Numéro de la carte">
-      <button class="main" type="submit">Trouver</button>
+      <button class="main" type="submit">${ic('search')} Trouver</button>
     </form>
     <form class="row" id="nameForm" style="margin-top:10px">
       <input class="grow" type="search" id="nameIn" placeholder="Ou cherche par nom : Dracaufeu…" autocomplete="off" aria-label="Nom de la carte">
       <button type="submit">Chercher</button>
     </form>
   </div>
-  <h2 id="resTitle" hidden>Résultats</h2>
+  <h2 id="resTitle" class="h" hidden>Résultats</h2>
   <div class="grid" id="res"></div>
-  <h2>Pré-grading (IA)</h2>
+  <h2 class="h">${ic('grade')} Pré-grading (IA)</h2>
   <div class="panel">
     <div class="pg">
       <label class="pgslot" id="pgF"><input type="file" accept="image/*" capture="environment" aria-label="Photo du recto"><span>Recto</span></label>
@@ -620,11 +620,11 @@ async function openCard(id) {
     const q = [card.name, card.localId && off ? `${card.localId}/${off}` : card.localId].filter(Boolean).join(' ');
     body.innerHTML = `
       <div class="cardhead">
-        ${big ? `<img src="${esc(big)}" alt="${esc(card.name)}">` : '<div></div>'}
+        ${big ? `<div class="cardimg${variant === 'reverse' || variant === 'holo' ? ' foil' : ''}"><img src="${esc(big)}" alt="${esc(card.name)}"></div>` : '<div></div>'}
         <div>
           <h3 id="sheetTitle">${esc(card.name)}</h3>
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
-          <div class="small">${esc(card.rarity || '')}${card.illustrator ? ' · ill. ' + esc(card.illustrator) : ''}</div>
+          <div class="small" style="margin-top:4px">${card.rarity ? `<span class="rar">${ic('star')} ${esc(card.rarity)}</span>` : ''}${card.illustrator ? ' ill. ' + esc(card.illustrator) : ''}</div>
           ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
           <div class="hero" style="margin-top:10px"><span class="small">Prix du marché (moyenne des ventes Cardmarket sur 7 j)</span><span class="v">${eur(p.value)}</span>${chgHtml(pct(p.avg1 ?? p.trend, p.avg30))}<span class="small">sur 30 jours</span><span id="dayChg" class="small"></span></div>
         </div>
@@ -638,16 +638,16 @@ async function openCard(id) {
         <div><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
       </div>
       ${p.value == null ? '<p class="small">Pas encore de prix pour cette carte (sortie récente ou pas listée).</p>' : ''}
-      <h2>Évolution du prix</h2>
+      <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
-      <h2>Dans mon classeur</h2>
+      <h2 class="h">${ic('binder')} Dans mon classeur</h2>
       <div class="panel">
         <div class="row">
           <div class="qty"><button id="qm" aria-label="Retirer un exemplaire">−</button><output id="qv">${qty}</output><button id="qp" aria-label="Ajouter un exemplaire">+</button></div>
           <label class="grow small">Prix d'achat unitaire (€)<input type="number" id="buy" inputmode="decimal" min="0" step="0.01" value="${e?.buy ?? ''}" ${qty ? '' : 'disabled'}></label>
         </div>
         ${qty && e?.buy ? `<p style="margin:10px 0 0">Plus-value : ${(() => { const g = ((p.value || 0) - e.buy) * qty; return `<b class="chg ${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${eur(g)}</b>`; })()}</p>` : ''}
-        ${!qty ? '<button class="main" id="add" style="width:100%;margin-top:10px">Ajouter au classeur</button>' : ''}
+        ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} Ajouter au classeur</button>` : ''}
       </div>
       <div class="links">
         <a class="btn" href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(card.name)}" target="_blank" rel="noopener">Cardmarket ↗</a>
@@ -681,46 +681,105 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-card
 function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } }
 
 // --- Classeur ---
-let collSort = 'value', collQ = '';
+// --- Icônes (SVG maison) ---
+const ICONS = {
+  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/>',
+  binder: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM9 4v16M12 9h4M12 13h4"/>',
+  grid: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  cards: '<path d="M8 3h10a2 2 0 0 1 2 2v12M6 7h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>',
+  layers: '<path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5"/>',
+  coins: '<path d="M9 8c3.3 0 6-1.1 6-2.5S12.3 3 9 3 3 4.1 3 5.5 5.7 8 9 8zM3 5.5v5C3 11.9 5.7 13 9 13s6-1.1 6-2.5v-5M9 18c-3.3 0-6-1.1-6-2.5v-5M15 12.5c3.3 0 6 1.1 6 2.5s-2.7 2.5-6 2.5-6-1.1-6-2.5M9 15v3.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V15"/>',
+  up: '<path d="M4 17l6-6 4 4 6-7M14 8h6v6"/>',
+  down: '<path d="M4 7l6 6 4-4 6 7M14 16h6v-6"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/>',
+  search: '<path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  chart: '<path d="M4 20V4M4 20h16M8 16l3-4 3 2 5-7"/>',
+  key: '<path d="M14 10a4 4 0 1 0-3.5 4L8 16.5V19h2.5v-2H12l2-2.3A4 4 0 0 0 14 10zM15.5 8.5h.01"/>',
+  robot: '<path d="M12 4v3M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM9 13h.01M15 13h.01M9 16h6"/>',
+  save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  phone: '<path d="M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  flame: '<path d="M12 21c-4 0-7-2.8-7-6.6 0-3.1 2.2-5 3.6-7 .3 1.7 1.2 2.9 2.4 3.4C11 7.4 12.4 5 15 3c-.3 2.9 1 4.6 2.3 6.3C18.4 10.8 19 12.4 19 14.4 19 18.2 16 21 12 21z"/>',
+  clock: '<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/>',
+  grade: '<path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>'
+};
+const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const hueFor = p => Math.round(Math.max(0, Math.min(100, p)) * 1.2); // 0 % rouge → 100 % vert
+function ring(p, size = 92) {
+  const r = 38, c = 2 * Math.PI * r, h = hueFor(p);
+  return `<svg class="ring" viewBox="0 0 92 92" width="${size}" height="${size}" aria-hidden="true"><circle cx="46" cy="46" r="${r}" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="46" cy="46" r="${r}" fill="none" stroke="hsl(${h} 72% 46%)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * p / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 46 46)"/><text x="46" y="52" text-anchor="middle" font-size="19" font-weight="800" fill="currentColor">${Math.round(p)}%</text></svg>`;
+}
+const VAR_LBL = { holo: 'Holo', reverse: 'Reverse', firstEdition: '1re éd.' };
+const trendOf = e => { const h = e.hist || []; const old = h.find(x => x[0] >= daysAgo(30) && x[0] < today()); return old && e.value ? pct(e.value, old[1]) : null; };
+
+// --- Classeur ---
+let collSort = 'value', collQ = '', collMode = 'grid';
 function viewColl() {
   $('#title').textContent = 'Mon classeur';
   const { v, buy, n } = collValue();
   const entries = Object.values(S.coll);
   const ref7 = [...S.totals].reverse().find(t => t[0] <= daysAgo(7));
+  const p7 = ref7 ? pct(v, ref7[1]) : null;
+  const gain = buy ? v - buy : null;
   view.innerHTML = `
-    <div class="panel">
-      <div class="hero"><span class="small">Valeur du classeur</span><span class="v">${eur(v)}</span>
-        <span>${n} carte${n > 1 ? 's' : ''} · ${entries.length} différente${entries.length > 1 ? 's' : ''} ${ref7 ? '· 7 j ' + chgHtml(pct(v, ref7[1])) : ''}</span>
-        ${buy ? `<span class="small">Payé ${eur(buy)} · plus-value <b class="chg ${v - buy >= 0 ? 'up' : 'down'}">${v - buy >= 0 ? '+' : ''}${eur(v - buy)}</b></span>` : ''}
+    <section class="holo-hero">
+      <div class="hh-top"><span class="hh-lbl">${ic('coins')} Valeur du classeur</span>${p7 != null ? `<span class="pill ${p7 >= 0 ? 'up' : 'down'}">${ic(p7 >= 0 ? 'up' : 'down')} ${Math.abs(p7).toFixed(1).replace('.', ',')} % sur 7 j</span>` : ''}</div>
+      <div class="hh-val">${eur(v)}</div>
+      <div class="chips">
+        <span class="chip">${ic('cards')} <b>${n}</b> carte${n > 1 ? 's' : ''}</span>
+        <span class="chip">${ic('layers')} <b>${entries.length}</b> différente${entries.length > 1 ? 's' : ''}</span>
+        ${gain != null ? `<span class="chip ${gain >= 0 ? 'up' : 'down'}">${ic(gain >= 0 ? 'up' : 'down')} ${gain >= 0 ? '+' : ''}${eur(gain)}</span>` : ''}
       </div>
-      <div id="tchart" style="margin-top:10px"></div>
-      <p class="small" id="refr">${S.lastRefresh ? 'Prix mis à jour le ' + new Date(S.lastRefresh).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Prix pas encore mis à jour.'}</p>
-    </div>
+    </section>
+    <section class="panel" style="margin-top:14px">
+      <h2 class="h">${ic('chart')} Évolution de la valeur</h2>
+      <div id="tchart"></div>
+      <p class="small" style="margin:4px 0 0">${S.lastRefresh ? 'Prix mis à jour le ' + new Date(S.lastRefresh).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Prix pas encore mis à jour.'}</p>
+    </section>
     ${entries.length ? `
-    <div class="row" style="margin-top:14px">
-      <input class="grow" type="search" id="cq" placeholder="Filtrer : nom, extension…" value="${esc(collQ)}" aria-label="Filtrer le classeur">
-      <select id="cs" aria-label="Trier" style="flex:0 1 190px">
+    <h2 class="h">${ic('binder')} Mes cartes</h2>
+    <div class="toolbar">
+      <label class="search grow">${ic('search')}<input type="search" id="cq" placeholder="Nom, extension…" value="${esc(collQ)}" aria-label="Filtrer le classeur"></label>
+      <select id="cs" aria-label="Trier">
         <option value="value">Plus chères</option><option value="recent">Ajout récent</option><option value="name">Nom</option><option value="set">Extension</option><option value="gain">Plus forte hausse</option><option value="loss">Plus forte baisse</option>
       </select>
+      <div class="seg mini" role="group" aria-label="Affichage">
+        <button type="button" data-m="grid" aria-pressed="${collMode === 'grid'}" aria-label="Classeur (images)">${ic('grid')}</button><button type="button" data-m="list" aria-pressed="${collMode === 'list'}" aria-label="Liste">${ic('list')}</button>
+      </div>
     </div>
-    <div class="list" id="clist" style="margin-top:10px"></div>` : `<p class="empty">Ton classeur est vide.<br><a class="btn main" href="#scan" style="margin-top:12px">Scanner ma première carte</a></p>`}`;
-  priceWidget($('#tchart'), async () => S.totals, { range: '1M', note: 'Valeur totale du classeur, enregistrée chaque jour où tu ouvres l\'appli.' });
+    <div id="clist" style="margin-top:12px"></div>` : `
+    <div class="empty-hero">
+      <div class="stack"><span></span><span></span><span></span></div>
+      <h2>Ton classeur est vide</h2>
+      <p class="muted">Scanne tes cartes : elles s'affichent ici avec leur vraie image, leur prix et leur évolution.</p>
+      <a class="btn main big" href="#scan">${ic('camera')} Scanner ma première carte</a>
+    </div>`}`;
+  priceWidget($('#tchart'), async () => S.totals, { range: '1M', note: 'Valeur totale, enregistrée chaque jour où tu ouvres l\'appli.' });
   if (!entries.length) return;
   $('#cs').value = collSort;
   const draw = () => {
-    const q = collQ.toLowerCase();
-    let rows = entries.filter(e => !q || (e.name + ' ' + e.setName + ' ' + e.localId).toLowerCase().includes(q));
-    const trend = e => { const h = e.hist || []; const old = h.find(x => x[0] >= daysAgo(30) && x[0] < today()); return old && e.value ? pct(e.value, old[1]) : null; };
-    const cmp = { value: (a, b) => (b.value || 0) * b.qty - (a.value || 0) * a.qty, recent: (a, b) => b.added - a.added, name: (a, b) => a.name.localeCompare(b.name, 'fr'), set: (a, b) => (a.setName || '').localeCompare(b.setName || '', 'fr') || parseInt(a.localId) - parseInt(b.localId), gain: (a, b) => (trend(b) ?? -1e9) - (trend(a) ?? -1e9), loss: (a, b) => (trend(a) ?? 1e9) - (trend(b) ?? 1e9) }[collSort];
+    const q = norm(collQ);
+    const rows = entries.filter(e => !q || norm(e.name + ' ' + e.setName + ' ' + e.localId).includes(q));
+    const cmp = { value: (a, b) => (b.value || 0) * b.qty - (a.value || 0) * a.qty, recent: (a, b) => b.added - a.added, name: (a, b) => a.name.localeCompare(b.name, 'fr'), set: (a, b) => (a.setName || '').localeCompare(b.setName || '', 'fr') || parseInt(a.localId) - parseInt(b.localId), gain: (a, b) => (trendOf(b) ?? -1e9) - (trendOf(a) ?? -1e9), loss: (a, b) => (trendOf(a) ?? 1e9) - (trendOf(b) ?? 1e9) }[collSort];
     rows.sort(cmp);
-    $('#clist').innerHTML = rows.map(e => {
-      const im = e.image ? safeImg(e.image + '/low.webp') : '';
-      const vl = e.variant !== 'normal' ? ' · ' + ({ holo: 'Holo', reverse: 'Reverse', firstEdition: '1re éd.' }[e.variant] || '') : '';
-      return `<button class="item" data-card="${esc(e.id)}">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : '<span class="ph"></span>'}<span><span class="nm" style="display:block">${esc(e.name)}${e.qty > 1 ? ' ×' + e.qty : ''}</span><span class="sb" style="display:block">${esc(e.setName || '')} · ${esc(e.localId || '')}${e.official ? '/' + e.official : ''}${vl}</span></span><span class="pr">${eur(e.value)}<small>${chgHtml(trend(e))}</small></span></button>`;
+    const box = $('#clist');
+    box.className = collMode === 'grid' ? 'binder' : 'list';
+    box.innerHTML = rows.map(e => {
+      const t = trendOf(e);
+      const im = e.image ? safeImg(e.image + (collMode === 'grid' ? '/high.webp' : '/low.webp')) : '';
+      const foil = e.variant === 'reverse' || e.variant === 'holo' ? ' foil' : '';
+      const price = `<span class="price ${t == null ? '' : t >= 0 ? 'up' : 'down'}">${t != null ? (t >= 0 ? '▲' : '▼') + ' ' : ''}${eur(e.value)}</span>`;
+      if (collMode === 'grid') return `<button class="pocket${foil}" data-card="${esc(e.id)}"><span class="pimg">${im ? `<img loading="lazy" src="${esc(im)}" alt="${esc(e.name)}">` : ''}${e.qty > 1 ? `<span class="badge">×${e.qty}</span>` : ''}${VAR_LBL[e.variant] ? `<span class="vtag">${VAR_LBL[e.variant]}</span>` : ''}</span><span class="pname">${esc(e.name)}</span>${price}</button>`;
+      return `<button class="item" data-card="${esc(e.id)}">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : '<span class="ph"></span>'}<span><span class="nm" style="display:block">${esc(e.name)}${e.qty > 1 ? ' ×' + e.qty : ''}</span><span class="sb" style="display:block">${esc(e.setName || '')} · ${esc(e.localId || '')}${e.official ? '/' + e.official : ''}${VAR_LBL[e.variant] ? ' · ' + VAR_LBL[e.variant] : ''}</span></span><span class="pr">${price}<small>${t != null ? chgHtml(t) + ' 30 j' : ''}</small></span></button>`;
     }).join('') || '<p class="empty">Aucune carte ne correspond.</p>';
   };
   $('#cq').addEventListener('input', ev => { collQ = ev.target.value; draw(); });
   $('#cs').addEventListener('change', ev => { collSort = ev.target.value; draw(); });
+  view.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => { collMode = b.dataset.m; idb.set('collMode', collMode); view.querySelectorAll('[data-m]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   draw();
 }
 
@@ -728,23 +787,22 @@ function viewColl() {
 let setQ = '';
 async function viewSets() {
   $('#title').textContent = 'Extensions';
-  view.innerHTML = `<input type="search" id="sq" placeholder="Chercher une extension : Règne Delta, 30th…" value="${esc(setQ)}" aria-label="Chercher une extension"><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div>`;
+  view.innerHTML = `<label class="search">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div>`;
   let sets;
   try { sets = await getSets(); } catch { $('#slist').innerHTML = '<p class="empty">Impossible de charger les extensions (connexion ?).</p>'; return; }
   const perSet = new Map(), seen = new Set();
   for (const e of Object.values(S.coll)) { if (seen.has(e.id) || !e.setId) continue; seen.add(e.id); perSet.set(e.setId, (perSet.get(e.setId) || 0) + 1); }
   const row = s => {
     const have = perSet.get(s.id) || 0, off = s.cardCount?.official || s.cardCount?.total || 0;
-    const p = off ? Math.min(100, have / off * 100) : 0;
+    const p = off ? Math.min(100, have / off * 100) : 0, h = hueFor(p);
     const lg = s.logo ? safeImg(s.logo + '.webp') : '';
-    return `<a class="set" href="#set-${encodeURIComponent(s.id)}">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(s.id.toUpperCase())}</span>`}<span><span class="nm">${esc(s.name)}</span><span class="small" style="display:block">${have}/${off} cartes${have ? ` · il en manque ${Math.max(0, off - have)}` : ''}</span><span class="bar"><i style="width:${p}%"></i></span></span></a>`;
+    return `<a class="set${p >= 100 ? ' done' : ''}" href="#set-${encodeURIComponent(s.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(s.id.toUpperCase())}</span>`}</span><span><span class="nm">${esc(s.name)}${p >= 100 ? ' ' + ic('star', 'gold') : ''}</span><span class="small" style="display:block">${have}/${off} cartes${have && p < 100 ? ` · il en manque <b>${Math.max(0, off - have)}</b>` : ''}</span><span class="bar"><i style="width:${p}%;background:hsl(${h} 72% 46%)"></i></span></span>${have ? `<span class="pct" style="color:hsl(${h} 72% 40%)">${Math.floor(p)}%</span>` : ''}</a>`;
   };
   const draw = () => {
-    const q = setQ.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
-    const norm = s => (s.name + ' ' + s.id).toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
-    const list = sets.filter(s => !q || norm(s).includes(q));
+    const q = norm(setQ);
+    const list = sets.filter(s => !q || norm(s.name + ' ' + s.id).includes(q));
     const mine = list.filter(s => perSet.get(s.id));
-    $('#slist').innerHTML = (mine.length && !q ? `<h2 style="margin-top:0">Mes extensions</h2>${mine.map(row).join('')}<h2>Toutes les extensions</h2>` : '') + (list.map(row).join('') || '<p class="empty">Aucune extension trouvée.</p>');
+    $('#slist').innerHTML = (mine.length && !q ? `<h2 class="h" style="margin-top:0">${ic('star')} Mes extensions</h2>${mine.map(row).join('')}<h2 class="h">${ic('layers')} Toutes les extensions</h2>` : '') + (list.map(row).join('') || '<p class="empty">Aucune extension trouvée.</p>');
   };
   $('#sq').addEventListener('input', ev => { setQ = ev.target.value; draw(); });
   draw();
@@ -756,7 +814,7 @@ async function viewSet(id) {
   view.innerHTML = '<p class="empty"><span class="spin"></span> Chargement…</p>';
   let set;
   try { set = await getSet(id); } catch {}
-  if (!set) { view.innerHTML = '<p class="empty">Extension introuvable ou hors ligne.</p><a class="btn" href="#extensions">Retour</a>'; return; }
+  if (!set) { view.innerHTML = `<p class="empty">Extension introuvable ou hors ligne.</p><a class="btn" href="#extensions">${ic('back')} Retour</a>`; return; }
   $('#title').textContent = set.name;
   const own = ownedIds();
   const cards = set.cards || [];
@@ -765,17 +823,25 @@ async function viewSet(id) {
   const main = cards.filter(isMain), extra = cards.filter(c => !isMain(c));
   const haveMain = main.filter(c => own.has(c.id)).length, haveAll = cards.filter(c => own.has(c.id)).length;
   const value = Object.values(S.coll).filter(e => e.setId === set.id).reduce((a, e) => a + (e.value || 0) * e.qty, 0);
+  const p = off ? haveMain / off * 100 : 0;
+  const lg = set.logo ? safeImg(set.logo + '.webp') : '';
   view.innerHTML = `
-    <a href="#extensions" class="small">← Toutes les extensions</a>
-    <div class="panel" style="margin-top:8px">
-      <div class="hero"><span class="small">${esc(set.serie?.name || '')}${set.releaseDate ? ' · sortie ' + esc(new Date(set.releaseDate).toLocaleDateString('fr-FR')) : ''}</span>
-      <span class="v">${haveMain}/${off}</span>
-      <span>Il te manque <b>${Math.max(0, off - haveMain)}</b> carte${off - haveMain > 1 ? 's' : ''} du set principal${extra.length ? ` · secrètes : ${haveAll - haveMain}/${extra.length}` : ''}</span>
-      <span class="small">Valeur de tes cartes de ce set : ${eur(value)}</span></div>
-      <div class="bar"><i style="width:${off ? haveMain / off * 100 : 0}%"></i></div>
-    </div>
-    <div class="seg" role="group" aria-label="Filtre" style="margin-top:12px">
-      <button data-f="all" aria-pressed="${setFilter === 'all'}">Toutes</button><button data-f="miss" aria-pressed="${setFilter === 'miss'}">Manquantes</button><button data-f="own" aria-pressed="${setFilter === 'own'}">Possédées</button>
+    <a href="#extensions" class="backlink">${ic('back')} Toutes les extensions</a>
+    <section class="set-hero">
+      ${lg ? `<img class="set-logo" src="${esc(lg)}" alt="${esc(set.name)}">` : ''}
+      <div class="sh-row">
+        ${ring(p)}
+        <div>
+          <div class="sh-count"><b>${haveMain}</b>/${off}</div>
+          <div>Il te manque <b>${Math.max(0, off - haveMain)}</b> carte${off - haveMain > 1 ? 's' : ''}</div>
+          ${extra.length ? `<div class="small">Secrètes et spéciales : ${haveAll - haveMain}/${extra.length}</div>` : ''}
+          <div class="small">${esc(set.serie?.name || '')}${set.releaseDate ? ' · sortie le ' + esc(new Date(set.releaseDate).toLocaleDateString('fr-FR')) : ''}</div>
+        </div>
+      </div>
+      <div class="chips" style="margin-top:12px"><span class="chip">${ic('coins')} Tes cartes : <b>${eur(value)}</b></span></div>
+    </section>
+    <div class="seg" role="group" aria-label="Filtre" style="margin-top:14px">
+      <button data-f="all" aria-pressed="${setFilter === 'all'}">Toutes · ${cards.length}</button><button data-f="miss" aria-pressed="${setFilter === 'miss'}">Manquantes · ${cards.length - haveAll}</button><button data-f="own" aria-pressed="${setFilter === 'own'}">Possédées · ${haveAll}</button>
     </div>
     <div class="grid" id="sgrid" style="margin-top:12px"></div>
     ${!cards.length ? '<p class="empty">La liste des cartes de cette extension n\'est pas encore disponible dans la base TCGdex.</p>' : ''}`;
@@ -792,13 +858,13 @@ function viewSettings() {
   $('#title').textContent = 'Réglages';
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   view.innerHTML = `
-    <h2 style="margin-top:0">Installer l'appli</h2>
+    <h2 class="h" style="margin-top:0">${ic('phone')} Installer l'appli</h2>
     <div class="panel">
       ${standalone ? '<p style="margin:0">✓ PokéLoupe est installée.</p>' : `
       ${S.installEvt ? '<button class="main" id="inst" style="width:100%">Installer PokéLoupe</button>' : ''}
       <p class="small" style="margin:${S.installEvt ? '10px' : '0'} 0 0"><b>iPhone</b> : dans Safari, bouton Partager → « Sur l'écran d'accueil ».<br><b>Android</b> : menu ⋮ de Chrome → « Installer l'application ».<br><b>PC</b> : icône d'installation dans la barre d'adresse de Chrome ou Edge.</p>`}
     </div>
-    <h2>Reconnaissance par image (IA)</h2>
+    <h2 class="h">${ic('spark')} Reconnaissance par image (IA)</h2>
     <div class="panel">
       <p class="small" style="margin-top:0">Colle ta clé Google Gemini gratuite pour reconnaître les cartes en photo (image + numéro) et faire le pré-grading. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Créer ma clé gratuite ↗</a></p>
       <form class="row" id="gform">
@@ -808,20 +874,20 @@ function viewSettings() {
       <p class="small" id="gst" style="margin:8px 0 0">${S.gkey ? 'Clé enregistrée' + (S.gmodel ? ' · modèle ' + esc(S.gmodel) : '') + '.' : 'Aucune clé : le scan lit seulement le numéro.'}</p>
       <p class="small" style="margin:6px 0 0">La clé reste sur cet appareil. Avec l'offre gratuite, Google peut utiliser les photos envoyées pour améliorer ses modèles : n'envoie que des photos de cartes.</p>
     </div>
-    <h2>Prix</h2>
+    <h2 class="h">${ic('coins')} Prix</h2>
     <div class="panel">
       <button id="refresh" style="width:100%">Mettre à jour tous les prix maintenant</button>
       <p class="small" id="refSt" style="margin:8px 0 0">Les prix se mettent à jour tout seuls une fois par jour à l'ouverture. Cardmarket publie ses moyennes une fois par jour.</p>
       <label class="small" style="display:block;margin-top:10px">Langue des cartes
         <select id="lang"><option value="fr">Français</option><option value="en">Anglais</option></select></label>
     </div>
-    <h2>Sauvegarde et synchro</h2>
+    <h2 class="h">${ic('save')} Sauvegarde et synchro</h2>
     <div class="panel">
       <p class="small" style="margin-top:0">Ton classeur est enregistré sur cet appareil. Pour l'avoir sur le PC et le téléphone, exporte ici puis importe le fichier sur l'autre appareil.</p>
       <div class="row"><button id="exp" class="grow">Exporter (.json)</button><label class="btn grow" style="position:relative">Importer<input type="file" id="imp" accept="application/json,.json" style="position:absolute;inset:0;opacity:0"></label></div>
       <button id="clr" style="width:100%;margin-top:10px">Vider le cache des cartes</button>
     </div>
-    <h2>Robot des prix</h2>
+    <h2 class="h">${ic('robot')} Robot des prix</h2>
     <div class="panel"><p class="small" style="margin:0" id="robot">…</p></div>
     <p class="small" style="margin-top:16px">Version ${APP_VERSION}. Données cartes et prix : TCGdex (Cardmarket, TCGplayer). Appli non officielle, sans lien avec The Pokémon Company ni Cardmarket.</p>`;
   $('#lang').value = S.lang;
@@ -886,6 +952,7 @@ addEventListener('hashchange', route);
     S.lang = (await idb.get('lang')) || 'fr';
     S.gkey = (await idb.get('gkey')) || '';
     S.gmodel = (await idb.get('gmodel')) || null;
+    collMode = (await idb.get('collMode')) || 'grid';
   } catch { toast('Stockage indisponible : le classeur ne sera pas enregistré'); }
   netUpd(); route();
   if (Date.now() - S.lastRefresh > 20 * 36e5 && Object.keys(S.coll).length) {
