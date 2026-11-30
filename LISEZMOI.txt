@@ -1,0 +1,24 @@
+POKÉLOUPE v2 — classeur, prix, historique et reconnaissance Pokémon
+====================================================================
+
+HÉBERGEMENT RECOMMANDÉ : GITHUB (gratuit, mises à jour automatiques + robot des prix)
+Une fois l'appli sur GitHub, Claude peut la modifier directement : ton appli installée
+se met à jour toute seule à la prochaine ouverture, sans rien réinstaller.
+
+INSTALLER SUR LE TÉLÉPHONE (une fois l'adresse https://TONPSEUDO.github.io/pokeloupe en ligne)
+- iPhone : Safari > Partager > « Sur l'écran d'accueil ».
+- Android : Chrome > menu ⋮ > « Installer l'application ».
+- PC : Chrome ou Edge > icône « Installer » dans la barre d'adresse.
+
+RECONNAISSANCE PAR IMAGE
+Réglages > colle ta clé Gemini gratuite (https://aistudio.google.com/apikey).
+Sans clé, le scan lit seulement le numéro de la carte.
+
+HISTORIQUE DES PRIX
+Le robot (GitHub Actions) relève chaque jour, vers 6h20, le prix de toutes les cartes des
+extensions sorties ces 3 dernières années, même appli fermée. Les courbes grandissent jour après jour
+(7J, 1M, 3M, 6M, 1A, 2A, Tout ; pas jour / semaine / mois).
+Pour lancer un relevé tout de suite : GitHub > ton dépôt > Actions > « Relevé quotidien des prix » > Run workflow.
+
+SAUVEGARDE / AUTRE APPAREIL
+Le classeur est enregistré sur chaque appareil. Réglages > Exporter, puis Importer sur l'autre (fusion automatique).
