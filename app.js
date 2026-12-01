@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -65,14 +65,26 @@ const getCard = (id, force) => api('/cards/' + encodeURIComponent(id), 12, force
 const imgOf = (c, q = 'low') => c?.image ? safeImg(c.image + '/' + q + '.webp') : '';
 
 // ---------- Prix ----------
+// Versions d'une carte. La base de cartes oublie souvent la reverse des extensions récentes :
+// on complète avec les prix connus (TCGplayer « reverse-holofoil », Cardmarket « -holo »),
+// et les 3 versions principales restent toujours sélectionnables. [clé, libellé, répertoriée ?]
 function variantsOf(card) {
-  const v = card?.variants || {};
-  const out = [];
-  if (v.normal) out.push(['normal', 'Normale']);
-  if (v.holo) out.push(['holo', 'Holo']);
-  if (v.reverse) out.push(['reverse', 'Reverse']);
-  if (v.firstEdition) out.push(['firstEdition', '1re édition']);
-  return out.length ? out : [['normal', 'Normale']];
+  const v = card?.variants || {}, tp = card?.pricing?.tcgplayer || {}, cm = card?.pricing?.cardmarket || {};
+  const has = new Set();
+  if (v.normal) has.add('normal'); if (v.holo) has.add('holo'); if (v.reverse) has.add('reverse'); if (v.firstEdition) has.add('firstEdition');
+  if (tp.normal) has.add('normal'); if (tp.holofoil) has.add('holo'); if (tp['reverse-holofoil'] || tp.reverseHolofoil) has.add('reverse');
+  if (['avg-holo', 'avg1-holo', 'avg7-holo', 'avg30-holo', 'low-holo'].some(k => num(cm[k]))) has.add('reverse');
+  const out = [['normal', 'Normale'], ['reverse', 'Reverse'], ['holo', 'Holo']];
+  if (has.has('firstEdition')) out.push(['firstEdition', '1re édition']);
+  return out.map(([k, l]) => [k, l, has.has(k)]);
+}
+const FINISH_HELP = 'Normale : aucune brillance · Reverse : cadre et fond brillants, illustration mate · Holo : illustration brillante';
+function finishOf(ai) {
+  const f = String(ai?.finish || '').toLowerCase();
+  if (/reverse/.test(f) || ai?.reverse === true) return 'reverse';
+  if (/holo/.test(f)) return 'holo';
+  if (/normal/.test(f)) return 'normal';
+  return null;
 }
 function priceOf(card, variant = 'normal') {
   const cm = card?.pricing?.cardmarket;
@@ -85,7 +97,9 @@ function priceOf(card, variant = 'normal') {
   p.usd = num(tv?.marketPrice) ?? num(tv?.midPrice);
   p.tpEur = p.usd != null ? Math.round(p.usd * fxUsdEur() * 100) / 100 : null;
   // La « tendance » Cardmarket est parfois aberrante (ex. 0,02 € pour une carte vendue 0,55 €) : on privilégie les moyennes de ventes réelles
-  const cmVal = p.avg7 ?? p.avg30 ?? p.avg1 ?? p.trend ?? p.avg ?? null;
+  let cmVal = p.avg7 ?? p.avg30 ?? p.avg1 ?? p.trend ?? p.avg ?? null;
+  // Reverse sans prix Cardmarket propre (fréquent sur les extensions récentes) : le prix affiché serait celui de la normale
+  if (variant === 'reverse' && cm && !['avg7', 'avg30', 'avg1', 'avg', 'trend'].some(k => num(cm[k + '-holo']))) cmVal = p.tpEur != null ? null : cmVal;
   // Dans la base de cartes, les versions spéciales (illustration rare, illustration spéciale…) de certaines extensions récentes
   // sont reliées au produit Cardmarket de la carte normale : on reconnaît le cas quand TCGplayer est 5 fois plus cher (et > 2 €)
   if (p.tpEur != null && (cmVal == null || (p.tpEur >= 2 && p.tpEur > cmVal * 5))) { p.value = p.tpEur; p.source = cmVal == null ? 'tp' : 'tp-fix'; }
@@ -107,6 +121,8 @@ async function loadFx() {
 
 // ---------- Collection ----------
 const ownedKey = (id, variant) => id + '|' + variant;
+const ownedVars = () => { const m = new Map(); for (const e of Object.values(S.coll)) { if (!m.has(e.id)) m.set(e.id, new Set()); m.get(e.id).add(e.variant); } return m; };
+const VAR_SHORT = { reverse: 'R', holo: 'H', firstEdition: '1re' };
 const ownedIds = () => { const m = new Map(); for (const e of Object.values(S.coll)) m.set(e.id, (m.get(e.id) || 0) + e.qty); return m; };
 function collValue() { let v = 0, buy = 0, n = 0; for (const e of Object.values(S.coll)) { v += (e.value || 0) * e.qty; buy += (e.buy || 0) * e.qty; n += e.qty; } return { v, buy, n }; }
 function pushHist(arr, val) {
@@ -390,10 +406,10 @@ async function shrink(file, max, q = 0.9) {
 }
 
 const ID_PROMPT = `Tu identifies une carte du JCC Pokémon (Pokémon TCG) sur une photo prise au téléphone.
-Lis : le nom imprimé ; le numéro de collection en bas (ex. « 025/132 », ou formats spéciaux TG05/TG30, GG12/GG70, SV045/SV094, SWSH050) ; le code ou symbole d'extension imprimé à côté (ex. MEG, ME06, SVI, PAF) ; la langue ; la rareté ; si c'est une reverse (motif brillant sur toute la carte hors illustration).
+Lis : le nom imprimé ; le numéro de collection en bas (ex. « 025/132 », ou formats spéciaux TG05/TG30, GG12/GG70, SV045/SV094, SWSH050) ; le code ou symbole d'extension imprimé à côté (ex. MEG, ME06, SVI, PAF) ; la langue ; la rareté ; la FINITION : « reverse » si le cadre/fond de la carte brille (reflets arc-en-ciel autour de l'illustration, illustration mate), « holo » si c'est l'illustration elle-même qui brille, « normal » si rien ne brille.
 IMPORTANT : recopie le numéro EXACTEMENT tel qu'il est imprimé sur la photo (en bas à gauche sur les cartes récentes), chiffre par chiffre ; ne le remplace jamais par un numéro que tu connais d'une autre carte du même Pokémon.\nSi le numéro est caché ou illisible, mets number et total à null et déduis l'extension de l'illustration seulement si tu en es sûr.
 Réponds UNIQUEMENT avec ce JSON :
-{"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|ja|de|es|it|...", "rarity": "...", "reverse": false, "confidence": 0.9}
+{"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|ja|de|es|it|...", "rarity": "...", "finish": "normal|reverse|holo", "confidence": 0.9}
 Champ illisible = null. N'invente rien.`;
 
 // ---------- Données Pokédex (PokéAPI, voir data/LICENSE-pokeapi.txt) ----------
@@ -644,9 +660,10 @@ async function resetPack(keys) {
 async function refreshPack() { await loadPack(); applyPackGlobals(); }
 
 // ---------- Rendu de cartes ----------
-function tileHtml(c, { owned = 0, miss = false } = {}) {
+function tileHtml(c, { owned = 0, miss = false, variant = '' } = {}) {
   const im = imgOf(c);
-  return `<button class="tile${miss ? ' miss' : ''}" data-card="${esc(c.id)}"><div class="im">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : ''}</div>${owned ? `<span class="badge">${ownedBadgeImg()}×${owned}</span>` : ''}<span class="t">${esc(c.name)}</span><span class="n">${esc(c.localId ?? '')}</span></button>`;
+  const vs = owned ? [...(ownedVars().get(c.id) || [])].map(v => VAR_SHORT[v]).filter(Boolean).join('+') : '';
+  return `<button class="tile${miss ? ' miss' : ''}" data-card="${esc(c.id)}"${variant ? ` data-variant="${esc(variant)}"` : ''}><div class="im">${im ? `<img loading="lazy" src="${esc(im)}" alt="">` : ''}</div>${owned ? `<span class="badge">${ownedBadgeImg()}×${owned}${vs ? ' ' + vs : ''}</span>` : ''}<span class="t">${esc(c.name)}</span><span class="n">${esc(c.localId ?? '')}</span></button>`;
 }
 
 // ---------- Vues ----------
@@ -782,7 +799,8 @@ async function scanFile(file) {
       try {
         const ai = await gemini(ID_PROMPT, [await shrink(file, 1600, 0.9)], 'id');
         if (ai && ai.is_card === false) { ocrStatus('Je ne vois pas de carte Pokémon sur la photo. Recadre et réessaie.', true); return; }
-        const label = [ai.name, ai.number ? ai.number + (ai.total ? '/' + ai.total : '') : '', ai.set_name || ai.set_code].filter(Boolean).join(' · ');
+        const fin = finishOf(ai);
+        const label = [ai.name, ai.number ? ai.number + (ai.total ? '/' + ai.total : '') : '', ai.set_name || ai.set_code, fin && fin !== 'normal' ? (fin === 'reverse' ? 'Reverse' : 'Holo') : ''].filter(Boolean).join(' · ');
         ocrStatus(`Reconnue : <b>${esc(label || '?')}</b>`);
         if (ai.number) $('#numIn').value = ai.number + (ai.total ? '/' + ai.total : '');
         const list = await matchCard(ai);
@@ -850,8 +868,9 @@ function showMatches(list, ai) {
   const own = ownedIds();
   const top = list[0], sure = top._s >= 7 && (list.length === 1 || list[1]._s < top._s);
   $('#resTitle').textContent = sure ? 'Ta carte' : list.length > 1 ? 'Choisis ta carte' : 'Ta carte';
-  res.innerHTML = list.map(c => tileHtml(c, { owned: own.get(c.id) || 0 }).replace('<span class="n">', `<span class="n">${esc(c.set?.name || '')} · `)).join('');
-  if (sure || list.length === 1) openCard(top.id);
+  const fin = finishOf(ai) || '';
+  res.innerHTML = list.map(c => tileHtml(c, { owned: own.get(c.id) || 0, variant: fin }).replace('<span class="n">', `<span class="n">${esc(c.set?.name || '')} · `)).join('');
+  if (sure || list.length === 1) openCard(top.id, { variant: fin });
 }
 
 async function findByNumber(raw) {
@@ -935,7 +954,7 @@ async function findByName(q) {
 
 // --- Fiche carte ---
 let chartRange = '3M';
-async function openCard(id) {
+async function openCard(id, opts = {}) {
   const sh = $('#sheet'), body = $('#sheetBody');
   sh.hidden = false; document.body.style.overflow = 'hidden';
   body.innerHTML = '<p class="empty"><span class="spin"></span> Chargement…</p>';
@@ -946,7 +965,8 @@ async function openCard(id) {
   let shiny = false;
   const vars = variantsOf(card);
   const ownedVar = vars.find(([v]) => S.coll[ownedKey(card.id, v)]);
-  let variant = ownedVar ? ownedVar[0] : vars[0][0];
+  const detected = vars.find(([v]) => v === opts.variant);
+  let variant = detected ? detected[0] : ownedVar ? ownedVar[0] : (vars.find(([, , k]) => k) || vars[0])[0];
 
   const render = () => {
     const p = priceOf(card, variant);
@@ -962,7 +982,9 @@ async function openCard(id) {
           <h3 id="sheetTitle">${dexNums[0] && spriteSrc('pkm.sprite', dexNums[0]) ? `<img class="pk tsprite" src="${esc(spriteSrc('pkm.sprite', dexNums[0]))}" alt=""><span class="pkfb" hidden></span>` : ''}${esc(card.name)}</h3>
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small" style="margin-top:4px">${card.rarity ? `<span class="rar">${ic('star')} ${esc(card.rarity)}</span>` : ''}${card.illustrator ? ' ill. ' + esc(card.illustrator) : ''}</div>
-          ${vars.length > 1 ? `<label class="small" style="display:block;margin-top:10px">Version<select id="var">${vars.map(([v, l]) => `<option value="${v}"${v === variant ? ' selected' : ''}>${l}${S.coll[ownedKey(card.id, v)] ? ' ✓' : ''}</option>`).join('')}</select></label>` : ''}
+          <div class="small" style="margin-top:10px">Version${detected && opts.variant !== 'normal' ? ' <b class="detv">détectée sur la photo</b>' : ''}</div>
+          <div class="vseg" role="group" aria-label="Version de la carte">${vars.map(([v, l, known]) => { const q = S.coll[ownedKey(card.id, v)]?.qty || 0; return `<button type="button" data-v="${v}" aria-pressed="${v === variant}" class="${known ? '' : 'unk'}" title="${known ? '' : 'Version non répertoriée dans la base pour cette carte'}">${l}${q ? ` <span class="cnt">×${q}</span>` : ''}</button>`; }).join('')}</div>
+          <div class="small vhelp">${FINISH_HELP}</div>
           <div class="hero" style="margin-top:10px"><span class="small">${p.source?.startsWith('tp') ? 'Prix du marché (TCGplayer, États-Unis, converti en €)' : 'Prix du marché (moyenne des ventes Cardmarket sur 7 j)'}</span><span class="v">${eur(p.value)}</span>${p.source === 'cm' ? chgHtml(pct(p.avg1 ?? p.trend, p.avg30)) + '<span class="small">sur 30 jours</span>' : ''}<span id="dayChg" class="small"></span></div>
         </div>
       </div>
@@ -979,14 +1001,14 @@ async function openCard(id) {
       ${pokedexHtml(dexNums, shiny)}
       <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
-      <h2 class="h">${ic('binder')} Dans mon classeur</h2>
+      <h2 class="h">${ic('binder')} Dans mon classeur · ${esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</h2>
       <div class="panel">
         <div class="row">
           <div class="qty"><button id="qm" aria-label="Retirer un exemplaire">−</button><output id="qv">${qty}</output><button id="qp" aria-label="Ajouter un exemplaire">+</button></div>
           <label class="grow small">Prix d'achat unitaire (€)<input type="number" id="buy" inputmode="decimal" min="0" step="0.01" value="${e?.buy ?? ''}" ${qty ? '' : 'disabled'}></label>
         </div>
         ${qty && e?.buy ? `<p style="margin:10px 0 0">Plus-value : ${(() => { const g = ((p.value || 0) - e.buy) * qty; return `<b class="chg ${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${eur(g)}</b>`; })()}</p>` : ''}
-        ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} Ajouter au classeur</button>` : ''}
+        ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} Ajouter la version ${esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</button>` : ''}
       </div>
       <div class="links">
         <a class="btn" href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(card.name)}" target="_blank" rel="noopener">Cardmarket ↗</a>
@@ -1001,12 +1023,13 @@ async function openCard(id) {
       const [a, b] = h.slice(-2);
       if (b[0] === today() && a[0] === daysAgo(1)) el.innerHTML = `Aujourd'hui : ${chgHtml(pct(b[1], a[1]))} (hier ${eur(a[1])})`;
     }).catch(() => {});
-    $('#var')?.addEventListener('change', ev => { variant = ev.target.value; render(); });
+    body.querySelectorAll('.vseg [data-v]').forEach(b => b.addEventListener('click', () => { variant = b.dataset.v; render(); }));
     $('#shinyBtn')?.addEventListener('click', () => { shiny = !shiny; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
     $('#qm').addEventListener('click', () => setQty(qty - 1));
-    $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast('Ajoutée au classeur'); });
-    $('#add')?.addEventListener('click', () => { setQty(1); toast('Ajoutée au classeur'); });
+    const vlabel = (vars.find(([v]) => v === variant) || [, 'Normale'])[1];
+    $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast(`Ajoutée au classeur (${vlabel})`); });
+    $('#add')?.addEventListener('click', () => { setQty(1); toast(`Ajoutée au classeur (${vlabel})`); });
     $('#buy').addEventListener('change', ev => { const b = num(String(ev.target.value).replace(',', '.')); upsert(card, variant, { buy: b }); render(); refreshCurrent(); });
     $('#toSet')?.addEventListener('click', closeSheet);
   };
@@ -1016,7 +1039,7 @@ function closeSheet() { $('#sheet').hidden = true; document.body.style.overflow 
 $('#sheetClose').addEventListener('click', closeSheet);
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
-document.addEventListener('click', e => { const t = e.target.closest('[data-card]'); if (t) { e.preventDefault(); openCard(t.dataset.card); } });
+document.addEventListener('click', e => { const t = e.target.closest('[data-card]'); if (t) { e.preventDefault(); openCard(t.dataset.card, { variant: t.dataset.variant || '' }); } });
 // Rafraîchit la vue derrière la fiche (classeur / extension) sans perdre le scroll
 function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } }
 

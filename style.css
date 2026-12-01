@@ -297,3 +297,12 @@ button.sm,.btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:12
 .pricewarn .ic{color:light-dark(#8a6400,#ffd76a);margin-top:2px}
 .prices.dimcm div:not(.tpcell){opacity:.45}
 .prices.dimcm .tpcell{border-color:var(--yellow);box-shadow:0 0 0 2px rgba(255,203,5,.35)}
+
+/* Versions (normale / reverse / holo) */
+.vseg{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.vseg button{min-height:42px;padding:0 12px;font-size:14.5px;border-radius:12px;flex:1 1 auto}
+.vseg button[aria-pressed=true]{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;border-color:transparent}
+.vseg button.unk{border-style:dashed}
+.vseg button[aria-pressed=true] .cnt{background:rgba(255,255,255,.25)}
+.vhelp{margin-top:6px;line-height:1.35}
+.detv{color:light-dark(#8a6400,#ffd76a)}
