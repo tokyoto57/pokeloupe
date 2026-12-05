@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.5.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -102,7 +102,8 @@ function priceOf(card, variant = 'normal') {
   if (variant === 'reverse' && cm && !['avg7', 'avg30', 'avg1', 'avg', 'trend'].some(k => num(cm[k + '-holo']))) cmVal = p.tpEur != null ? null : cmVal;
   // Dans la base de cartes, les versions spéciales (illustration rare, illustration spéciale…) de certaines extensions récentes
   // sont reliées au produit Cardmarket de la carte normale : on reconnaît le cas quand TCGplayer est 5 fois plus cher (et > 2 €)
-  if (p.tpEur != null && (cmVal == null || (p.tpEur >= 2 && p.tpEur > cmVal * 5))) { p.value = p.tpEur; p.source = cmVal == null ? 'tp' : 'tp-fix'; }
+  // … et l'inverse : une carte commune reliée à une version promo ou tamponnée bien plus chère (Cardmarket 5 fois plus cher, et > 2 €)
+  if (p.tpEur != null && (cmVal == null || (p.tpEur >= 2 && p.tpEur > cmVal * 5) || (cmVal >= 2 && cmVal > p.tpEur * 5))) { p.value = p.tpEur; p.source = cmVal == null ? 'tp' : 'tp-fix'; }
   else { p.value = cmVal; p.source = cmVal == null ? null : 'cm'; }
   return p;
 }
@@ -988,7 +989,7 @@ async function openCard(id, opts = {}) {
           <div class="hero" style="margin-top:10px"><span class="small">${p.source?.startsWith('tp') ? 'Prix du marché (TCGplayer, États-Unis, converti en €)' : 'Prix du marché (moyenne des ventes Cardmarket sur 7 j)'}</span><span class="v">${eur(p.value)}</span>${p.source === 'cm' ? chgHtml(pct(p.avg1 ?? p.trend, p.avg30)) + '<span class="small">sur 30 jours</span>' : ''}<span id="dayChg" class="small"></span></div>
         </div>
       </div>
-      ${p.source === 'tp-fix' ? `<p class="pricewarn">${ic('spark')} <span>Pour cette version, la base de cartes renvoie le prix Cardmarket de la carte normale (${eur(p.avg7 ?? p.avg30 ?? p.avg1)}). J'affiche le prix TCGplayer à la place (${usd(p.usd)}, soit ${eur(p.tpEur)}). Vérifie le prix européen exact avec le lien Cardmarket ci-dessous.</span></p>` : ''}
+      ${p.source === 'tp-fix' ? `<p class="pricewarn">${ic('spark')} <span>Pour cette version, le prix Cardmarket fourni par la base (${eur(p.avg7 ?? p.avg30 ?? p.avg1)}) correspond manifestement à une autre version de la carte. J'affiche le prix TCGplayer à la place (${usd(p.usd)}, soit ${eur(p.tpEur)}). Vérifie le prix européen exact avec le lien Cardmarket ci-dessous.</span></p>` : ''}
       <div class="prices${p.source === 'tp-fix' ? ' dimcm' : ''}">
         <div><span>Plus bas</span><b>${eur(p.low)}</b></div>
         <div><span>Tendance</span><b>${eur(p.trend)}</b></div>
@@ -1388,7 +1389,7 @@ const PACK_RATES = {
 };
 const TIER_LBL = { C: 'Commune', U: 'Peu commune', R: 'Rare', DR: 'Double rare (ex)', UR: 'Ultra rare', IR: 'Illustration rare', SIR: 'Illustration spéciale', HR: 'Hyper rare (gold)', ACE: 'ACE SPEC' };
 const TIER_ORDER = ['C', 'U', 'R', 'DR', 'ACE', 'UR', 'IR', 'SIR', 'HR'];
-const TIER_RX = [['SIR', /speciale|special illustration/], ['HR', /hyper/], ['IR', /^illustration rare$/], ['DR', /double/], ['UR', /^ultra/], ['ACE', /ace/], ['U', /^peu commune$/], ['C', /^commune$/], ['R', /^rare( holo)?$|^holo rare$/]];
+const TIER_RX = [['SIR', /speciale|special illustration/], ['HR', /hyper/], ['IR', /^illustration rare$/], ['DR', /double/], ['UR', /^ultra/], ['ACE', /ace|high tech/], ['U', /^peu commune$/], ['C', /^commune$/], ['R', /^rare( holo)?$|^holo rare$/]];
 function tierOf(r) { const n = normName(r); for (const [t, rx] of TIER_RX) if (rx.test(n)) return t; return null; }
 const CM_KEYS = ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'];
 function rowToCard(row) {
@@ -1460,7 +1461,9 @@ function analyzeSet(st, rates, price) {
   for (const t of Object.values(tiers)) { t.sum = sum(t.vals); t.avg = t.vals.length ? t.sum / t.vals.length : null; t.max = t.vals.length ? Math.max(...t.vals) : null; }
   const top = priced.slice().sort((a, b) => b.vN - a.vN).slice(0, 6);
   const out = { cards, priced: priced.length, missing: cards.length - priced.length, total, totalRev, tiers, top, fixed: cards.filter(c => c.src === 'tp-fix').length };
-  if (!rates) return out;
+  // Structure de booster reconnue seulement si communes, peu communes et rares sont là
+  out.boosterOk = !!(tiers.C?.vals.length && tiers.U?.vals.length && (tiers.R?.vals.length || tiers.DR?.vals.length));
+  if (!rates || !out.boosterOk) return out;
   const avg = t => tiers[t]?.avg ?? 0, has = t => !!tiers[t]?.vals.length;
   const p = k => (rates[k] > 0 && has(k)) ? 1 / rates[k] : 0;
   const revVals = revCards.map(c => c.vR ?? c.vN).filter(v => v != null);
@@ -1511,9 +1514,11 @@ async function renderSetValue(host, set) {
     });
     return;
   }
-  const era = eraOf(st), rates = await ratesFor(era), price = await packPriceFor(set.id);
+  const era = eraOf(st), price = await packPriceFor(set.id);
+  const noBoosterSet = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(set.id) || /promo|énergie|energie|mcdonald|collection classique/i.test(set.name || '');
+  const rates = noBoosterSet ? null : await ratesFor(era);
   const a = analyzeSet(st, rates, price);
-  const special = /\.5$/.test(set.id);
+  const special = /\.5|^30th/i.test(set.id) || /anniversaire/i.test(set.name || '');
   const [vcls, vtxt] = verdict(a.ratio);
   const pct100 = a.ratio != null ? Math.round(a.ratio * 100) : null;
   const tierRows = TIER_ORDER.filter(t => a.tiers[t]).map(t => { const x = a.tiers[t]; return `<tr><td>${TIER_LBL[t]}</td><td class="num">${x.n}</td><td class="num">${eur(x.avg)}</td><td class="num">${eur(x.sum)}</td></tr>`; }).join('');
@@ -1534,7 +1539,7 @@ async function renderSetValue(host, set) {
     </div>
     <h2 class="h">${ic('spark')} Ouvrir un booster</h2>
     <div class="panel">
-      ${!rates ? '<p style="margin:0">Le calcul du booster est disponible pour les extensions Écarlate et Violet et Méga-Évolution (structure des boosters connue).</p>' : `
+      ${!rates || !a.boosterOk ? `<p style="margin:0">${noBoosterSet ? 'Cette extension n\'est pas vendue en boosters classiques (promos, énergies, coffrets) : pas de calcul de booster.' : rates ? 'Composition des boosters inhabituelle pour cette extension (raretés différentes) : calcul désactivé pour ne pas te donner un chiffre faux.' : 'Le calcul du booster est disponible pour les extensions Écarlate et Violet et Méga-Évolution (structure des boosters connue).'}</p>` : `
       <label class="pprice">Prix d'un booster <span class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" id="ppIn" inputmode="decimal" min="0.5" step="0.1" value="${price.toFixed(2)}" aria-label="Prix d'un booster en euros"><span>€</span></span></label>
       <div class="gauge ${vcls}">
         <div class="gnum">${pct100}<small>%</small></div>
@@ -1565,8 +1570,9 @@ async function renderSetValue(host, set) {
 async function setSummary(setId) {
   const st = await loadSetStats(setId);
   if (!st?.cards?.length) return null;
-  const a = analyzeSet(st, await ratesFor(eraOf(st)), await packPriceFor(setId));
-  return { total: a.total, ratio: a.ratio };
+  const nb = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(setId) || /promo|énergie|energie|mcdonald|collection classique/i.test(st.name || '');
+  const a = analyzeSet(st, nb ? null : await ratesFor(eraOf(st)), await packPriceFor(setId));
+  return { total: a.total, ratio: a.ratio ?? null };
 }
 
 let setFilter = 'all';
