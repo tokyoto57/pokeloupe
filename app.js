@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.5.2';
+const APP_VERSION = '3.6.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1340,10 +1340,12 @@ function viewColl() {
 }
 
 // --- Extensions ---
-let setQ = '';
+let setQ = '', setMode = 'list';
 async function viewSets() {
   $('#title').textContent = 'Extensions';
-  view.innerHTML = `<label class="search">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div>`;
+  view.innerHTML = `<div class="seg" id="setModeSeg" role="group" aria-label="Affichage"><button type="button" data-m="list" aria-pressed="${setMode === 'list'}">${ic('layers')} Toutes</button><button type="button" data-m="rank" aria-pressed="${setMode === 'rank'}">${ic('spark')} Meilleur booster</button></div>
+    <div id="setListBox"${setMode === 'rank' ? ' hidden' : ''}><label class="search" style="margin-top:12px">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div></div>
+    <div id="setRankBox"${setMode === 'list' ? ' hidden' : ''}></div>`;
   let sets;
   try { sets = await getSets(); } catch { $('#slist').innerHTML = '<p class="empty">Impossible de charger les extensions (connexion ?).</p>'; return; }
   const perSet = new Map(), seen = new Set();
@@ -1370,32 +1372,101 @@ async function viewSets() {
       while (q.length) {
         const id = q.shift(); const sm = await setSummary(id).catch(() => null); if (!sm) continue;
         const pc = sm.ratio != null ? Math.round(sm.ratio * 100) : null;
-        const cls = pc == null ? '' : pc >= 110 ? 'up' : pc >= 90 ? 'mid' : pc >= 60 ? 'low' : 'down';
-        view.querySelectorAll(`[data-sum="${CSS.escape(id)}"]`).forEach(el => { el.innerHTML = `Set complet ≈ <b>${eur(sm.total)}</b>${pc != null ? ` · booster <b class="rq ${cls}">${pc} %</b>` : ''}`; });
+        view.querySelectorAll(`[data-sum="${CSS.escape(id)}"]`).forEach(el => { el.innerHTML = `Set complet ≈ <b>${eur(sm.total)}</b>${pc != null ? ` · booster <b class="rq ${rqCls(pc)}">${pc} %</b>` : ''}`; });
       }
     }));
   };
+  // Classement : valeur moyenne des cartes d'un booster comparée à son prix, pour chaque extension suivie
+  const drawRank = async () => {
+    const box = $('#setRankBox'); if (!box) return;
+    box.innerHTML = '<p class="empty"><span class="spin"></span> Calcul de la rentabilité de chaque extension…</p>';
+    const idx = await getHistIndex().catch(() => null);
+    const q = [...(idx?.sets || [])], res = [];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (q.length) { const sm = await setSummary(q.shift()).catch(() => null); if (sm?.ratio != null) res.push(sm); }
+    }));
+    res.sort((a, b) => b.ratio - a.ratio || b.ev - a.ev);
+    const byId = new Map(sets.map(s => [s.id, s]));
+    const row = (r, i) => {
+      const s = byId.get(r.id), lg = s?.logo ? safeImg(s.logo + '.webp') : '', pc = Math.round(r.ratio * 100);
+      return `<a class="set" href="#set-${encodeURIComponent(r.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(r.id.toUpperCase())}</span>`}</span><span><span class="nm">${i + 1}. ${esc(s?.name || r.name)}</span><span class="small" style="display:block">≈ <b>${eur(r.ev)}</b> de cartes par booster à ${eur(r.price)}</span><span class="small" style="display:block">Booster rentable : ${winTxt(r.pWin)}</span></span><span class="pct rq ${rqCls(pc)}">${pc} %</span></a>`;
+    };
+    if ($('#setRankBox') !== box) return;
+    box.innerHTML = res.length ? `<p class="small" style="margin:12px 2px 10px">Valeur moyenne des cartes d'un booster comparée à son prix (6 € par défaut, à régler dans chaque extension). Les boosters des anciennes extensions et des sets spéciaux coûtent souvent plus cher : mets leur vrai prix pour un classement juste.</p><div class="list">${res.map(row).join('')}</div>` : '<p class="empty">Pas encore de données de prix pour le classement.</p>';
+  };
+  const setModeTo = m => {
+    setMode = m;
+    view.querySelectorAll('#setModeSeg button').forEach(x => x.setAttribute('aria-pressed', x.dataset.m === m));
+    $('#setListBox').hidden = m !== 'list'; $('#setRankBox').hidden = m !== 'rank';
+    if (m === 'rank') drawRank();
+  };
+  view.querySelectorAll('#setModeSeg button').forEach(b => b.addEventListener('click', () => setModeTo(b.dataset.m)));
   $('#sq').addEventListener('input', ev => { setQ = ev.target.value; draw(); });
   draw();
+  if (setMode === 'rank') drawRank();
 }
 
 // ---------- Valeur de l'extension et rentabilité d'un booster ----------
-// Taux de tirage moyens (non officiels), mesurés par TCGplayer sur des milliers de boosters :
-// Méga-Évolution (base) : Double rare 1/5, Ultra rare 1/12, Illustration rare 1/9, Illustration spéciale 1/101, Méga Hyper Rare 1/1260.
-// Écarlate et Violet : Double rare 1/6, Ultra rare 1/15, Illustration rare 1/13 ; illustration spéciale et gold de plus en plus rares au fil des sets.
+// Un booster = des cartes fixes (communes, peu communes) + des emplacements « chanceux » : chacun contient sa carte habituelle
+// (reverse, rare, commune) ou, avec une certaine probabilité, une rareté supérieure. Taux = 1 booster sur N (non officiels).
+const STD_PACK = {
+  base: { C: 4, U: 3 },
+  slots: [
+    { label: '1re reverse (ou ACE SPEC, chromatique)', fill: 'rev', hits: ['ACE', 'SR', 'SUR'] },
+    { label: 'Emplacement illustration (illustration rare, spéciale, gold) ou 2e reverse', fill: 'rev', hits: ['IR', 'SIR', 'HR', 'BWR'] },
+    { label: 'Emplacement rare (rare, ex, ultra rare)', fill: 'R', hits: ['DR', 'UR', 'MAR'] }
+  ]
+};
+// 30ᵉ Anniversaire : 5 cartes brillantes dont un Pikachu à chaque booster ; les cartes Collection Classique forment une extension à part
+const PACK_30TH = {
+  base: { C: 2 },
+  slots: [
+    { label: '3e carte : commune, illustration rare ou Collection Classique', fill: 'C', hits: ['IR', 'CC'] },
+    { label: 'Emplacement rare (rare, ex, illustration spéciale, futuriste, RGB)', fill: 'R', hits: ['DR', 'SIR', 'FUR', 'RGB'] },
+    { label: 'Pikachu (1 par booster)', fill: null, hits: ['PIKA'] }
+  ],
+  extra: { CC: '30th-c' }
+};
+// Taux moyens d'une série, pour une extension qui n'a pas encore de mesure propre
 const PACK_RATES = {
-  me: { DR: 5, UR: 12, IR: 9, SIR: 101, HR: 1260, ACE: 0 },
-  sv: { DR: 6, UR: 15, IR: 13, SIR: 80, HR: 120, ACE: 20 }
+  me: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081 },
+  sv: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 86, HR: 140 }
 };
-// Taux mesurés pour une extension précise : prioritaires sur les taux moyens de la série
+// Taux mesurés extension par extension (TCGplayer Authentication Center, sauf mention contraire)
+const TCG = 'mesurés par TCGplayer sur cette extension';
+const TCG8K = 'mesurés par TCGplayer sur plus de 8 000 boosters de cette extension';
+const NOPATTERN = 'Les motifs Poké Ball et Master Ball ne sont pas comptés : la base de prix ne les distingue pas.';
+const BBWF = { rates: { DR: 5, UR: 17, IR: 6, SIR: 80, BWR: 1800 }, src: 'mesurés par TCGplayer (Rare Noir Blanc : estimation de la communauté)', note: NOPATTERN };
 const SET_RATES = {
-  me04: { rates: { DR: 5, UR: 12, IR: 9, SIR: 83, HR: 956, ACE: 0 }, src: 'mesurés par TCGplayer sur plus de 8 500 boosters de cette extension' },
-  me05: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081, ACE: 0 }, src: 'mesurés par TCGplayer sur cette extension' },
-  me06: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081, ACE: 0 }, src: 'de Nuit Noire mesurés par TCGplayer (même structure de booster), en attendant ceux de cette extension' }
+  sv01: { rates: { DR: 7, UR: 15, IR: 13, SIR: 32, HR: 54 }, src: TCG },
+  sv02: { rates: { DR: 7.3, UR: 15, IR: 13, SIR: 31.5, HR: 54 }, src: TCG },
+  sv03: { rates: { DR: 7.3, UR: 15, IR: 13, SIR: 32, HR: 52 }, src: TCG8K },
+  'sv03.5': { rates: { DR: 7.5, UR: 16, IR: 13, SIR: 32, HR: 51.5 }, src: TCG },
+  sv04: { rates: { DR: 6.4, UR: 15, IR: 13, SIR: 47, HR: 82 }, src: TCG },
+  'sv04.5': { rates: { SR: 4, SUR: 13, DR: 7.5, UR: 15, IR: 14, SIR: 58, HR: 62 }, src: 'mesurés par TCGplayer sur 1 500 boosters de cette extension' },
+  sv05: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 86, HR: 139 }, src: TCG8K },
+  sv06: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 86, HR: 146 }, src: TCG8K },
+  'sv06.5': { rates: { DR: 5, UR: 15, ACE: 20, IR: 12, SIR: 65, HR: 143 }, src: 'estimés par la communauté (TCGplayer n\'a pas publié de mesure pour cette extension)' },
+  sv07: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 90, HR: 137 }, src: TCG8K },
+  sv08: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 87, HR: 189 }, src: TCG8K },
+  'sv08.5': { rates: { DR: 6, UR: 13, ACE: 21, SIR: 45, HR: 180 }, src: 'mesurés par TCGplayer sur 1 200 boosters de cette extension', note: NOPATTERN },
+  sv09: { rates: { DR: 6, UR: 15, IR: 13, SIR: 86, HR: 137 }, src: TCG8K },
+  sv10: { rates: { DR: 5, UR: 16, IR: 12, SIR: 94, HR: 149 }, src: TCG8K },
+  'sv10.5b': BBWF,
+  'sv10.5w': BBWF,
+  me01: { rates: { DR: 5, UR: 12, IR: 9, SIR: 101, HR: 1260 }, src: TCG },
+  me02: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1260 }, src: 'mesurés par TCGplayer sur 5 000 boosters de cette extension' },
+  'me02.5': { rates: { DR: 5, UR: 21, MAR: 29, IR: 9, SIR: 70, HR: 540 }, src: 'mesurés par TCGplayer sur plus de 2 000 boosters de cette extension' },
+  me03: { rates: { DR: 5, UR: 12, IR: 9, SIR: 81, HR: 1786 }, src: TCG },
+  me04: { rates: { DR: 5, UR: 12, IR: 9, SIR: 83, HR: 956 }, src: 'mesurés par TCGplayer sur plus de 8 500 boosters de cette extension' },
+  me05: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081 }, src: 'mesurés par TCGplayer sur plus de 4 000 boosters de cette extension' },
+  me06: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081 }, src: 'de Nuit Noire mesurés par TCGplayer (même structure de booster), en attendant ceux de cette extension' },
+  '30th': { pack: PACK_30TH, rates: { IR: 5, CC: 10, DR: 4.5, SIR: 21, FUR: 100, RGB: 3200, PIKA: 1 }, src: 'comptés par la communauté sur plus de 4 000 boosters ouverts en vidéo (RGB : estimation)' }
 };
-const TIER_LBL = { C: 'Commune', U: 'Peu commune', R: 'Rare', DR: 'Double rare (ex)', UR: 'Ultra rare', IR: 'Illustration rare', SIR: 'Illustration spéciale', HR: 'Hyper rare (gold)', ACE: 'ACE SPEC' };
-const TIER_ORDER = ['C', 'U', 'R', 'DR', 'ACE', 'UR', 'IR', 'SIR', 'HR'];
-const TIER_RX = [['SIR', /speciale|special illustration/], ['HR', /hyper/], ['IR', /^illustration rare$/], ['DR', /double/], ['UR', /^ultra/], ['ACE', /ace|high tech/], ['U', /^peu commune$/], ['C', /^commune$/], ['R', /^rare( holo)?$|^holo rare$/]];
+const TIER_LBL = { C: 'Commune', U: 'Peu commune', R: 'Rare', DR: 'Double rare (ex)', ACE: 'ACE SPEC', SR: 'Chromatique (shiny)', SUR: 'Chromatique ultra rare', UR: 'Ultra rare', MAR: 'Méga attaque rare', IR: 'Illustration rare', SIR: 'Illustration spéciale', HR: 'Hyper rare (gold)', BWR: 'Rare Noir Blanc', PIKA: 'Pikachu', CC: 'Collection Classique', FUR: 'Futuriste rare', RGB: 'RGB rare' };
+const BASE_LBL = { C: ['commune', 'communes'], U: ['peu commune', 'peu communes'] };
+const TIER_ORDER = ['C', 'U', 'R', 'DR', 'ACE', 'SR', 'SUR', 'UR', 'MAR', 'IR', 'SIR', 'HR', 'BWR', 'PIKA', 'CC', 'FUR', 'RGB'];
+const TIER_RX = [['SIR', /speciale|special illustration/], ['HR', /hyper/], ['IR', /^illustration rare$/], ['SUR', /(shiny|chromatique) ultra/], ['SR', /^(shiny|chromatique) rare$|^rare (shiny|chromatique)$/], ['MAR', /mega attaq|mega attack/], ['BWR', /noir blanc|black white/], ['PIKA', /pikachu/], ['FUR', /futuris/], ['RGB', /\brgb\b/], ['DR', /double/], ['UR', /^ultra/], ['ACE', /\bace\b|high tech/], ['U', /^peu commune$/], ['C', /^commune$/], ['R', /^rare( holo)?$|^holo rare$/]];
 function tierOf(r) { const n = normName(r); for (const [t, rx] of TIER_RX) if (rx.test(n)) return t; return null; }
 const CM_KEYS = ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'];
 function rowToCard(row) {
@@ -1434,11 +1505,23 @@ async function computeSetStatsLocal(set, onProg) {
   return st;
 }
 const eraOf = st => st?.serie === 'me' ? 'me' : st?.serie === 'sv' ? 'sv' : null;
+const packFor = st => SET_RATES[st?.set]?.pack || STD_PACK;
+const noBooster = (id, name) => /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(id) || /promo|énergie|energie|mcdonald|collection classique/i.test(name || '');
+// Taux de l'extension (mesurés, sinon moyens de la série), avec les corrections faites à la main pour cette extension
 async function ratesFor(st) {
-  const era = eraOf(st), base = SET_RATES[st?.set]?.rates || PACK_RATES[era]; if (!base) return null;
-  // Taux modifiés à la main : ceux de l'extension, sinon ceux réglés pour toute la série (anciennes versions)
-  const o = { ...((await idb.get('rates:' + era).catch(() => null)) || {}), ...((await idb.get('rates:set:' + st.set).catch(() => null)) || {}) };
+  const base = SET_RATES[st?.set]?.rates || PACK_RATES[eraOf(st)]; if (!base) return null;
+  const o = (await idb.get('rates:set:' + st.set).catch(() => null)) || {};
   return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, num(o[k]) ?? v]));
+}
+// Raretés tirées d'une autre extension (Collection Classique dans les boosters 30ᵉ Anniversaire)
+async function extraFor(pack) {
+  const out = {};
+  for (const [t, setId] of Object.entries(pack.extra || {})) {
+    const st = await loadSetStats(setId).catch(() => null);
+    const vals = (st?.cards || []).map(r => priceOf(rowToCard(r), 'normal').value).filter(v => v != null);
+    if (vals.length) out[t] = vals;
+  }
+  return out;
 }
 async function packPriceFor(setId) {
   const m = (await idb.get('packPrices').catch(() => null)) || {};
@@ -1446,10 +1529,10 @@ async function packPriceFor(setId) {
 }
 async function savePackPrice(setId, v) {
   const m = (await idb.get('packPrices').catch(() => null)) || {};
-  m[setId] = v; m._default = v;
+  m[setId] = v;
   await idb.set('packPrices', m);
 }
-function analyzeSet(st, rates, price) {
+function analyzeSet(st, rates, price, pack = STD_PACK, extra = {}) {
   const cards = (st.cards || []).map(rowToCard).map(c => {
     const pn = priceOf(c, 'normal'), pr = priceOf(c, 'reverse');
     return { ...c, tier: tierOf(c.rarity), vN: pn.value, vR: pr.value, src: pn.source };
@@ -1465,39 +1548,37 @@ function analyzeSet(st, rates, price) {
     const t = tiers[c.tier] ||= { n: 0, vals: [] };
     t.n++; if (c.vN != null) t.vals.push(c.vN);
   }
+  for (const [t, vals] of Object.entries(extra || {})) tiers[t] = { n: vals.length, vals: vals.slice(), extra: true };
   for (const t of Object.values(tiers)) { t.sum = sum(t.vals); t.avg = t.vals.length ? t.sum / t.vals.length : null; t.max = t.vals.length ? Math.max(...t.vals) : null; }
   const top = priced.slice().sort((a, b) => b.vN - a.vN).slice(0, 6);
   const out = { cards, priced: priced.length, missing: cards.length - priced.length, total, totalRev, tiers, top, fixed: cards.filter(c => c.src === 'tp-fix').length };
-  // Structure de booster reconnue seulement si communes, peu communes et rares sont là
-  out.boosterOk = !!(tiers.C?.vals.length && tiers.U?.vals.length && (tiers.R?.vals.length || tiers.DR?.vals.length));
+  const has = t => !!tiers[t]?.vals.length, avg = t => tiers[t]?.avg ?? 0;
+  // Structure de booster reconnue seulement si les cartes fixes et les rares sont là
+  out.boosterOk = Object.keys(pack.base).every(has) && (has('R') || has('DR'));
   if (!rates || !out.boosterOk) return out;
-  const avg = t => tiers[t]?.avg ?? 0, has = t => !!tiers[t]?.vals.length;
-  const p = k => (rates[k] > 0 && has(k)) ? 1 / rates[k] : 0;
   const revVals = revCards.map(c => c.vR ?? c.vN).filter(v => v != null);
   const avgRev = revVals.length ? sum(revVals) / revVals.length : 0;
-  const pS = { IR: p('IR'), SIR: p('SIR'), HR: p('HR') }, pSsum = pS.IR + pS.SIR + pS.HR;
-  const pR = { DR: p('DR'), UR: p('UR'), ACE: p('ACE') }, pRsum = pR.DR + pR.UR + pR.ACE;
-  const baseRare = has('R') ? avg('R') : 0;
-  const special = pS.IR * avg('IR') + pS.SIR * avg('SIR') + pS.HR * avg('HR') + (1 - pSsum) * avgRev;
-  const rare = pR.DR * avg('DR') + pR.UR * avg('UR') + pR.ACE * avg('ACE') + (1 - pRsum) * baseRare;
-  const parts = [
-    ['4 communes', 4 * avg('C')], ['3 peu communes', 3 * avg('U')], ['1 reverse', avgRev],
-    ['Emplacement illustration (illustration rare, spéciale, gold) ou 2e reverse', special],
-    ['Emplacement rare (rare, ex, ultra rare)', rare]
-  ];
-  const ev = sum(parts.map(x => x[1]));
-  // Probabilité qu'un booster vaille au moins son prix : combinaisons des deux emplacements « chanceux »
-  const base = 4 * avg('C') + 3 * avg('U') + avgRev;
-  const dist = (pp, tiersList, rest, restVal) => {
+  const p = k => (rates[k] > 0 && has(k)) ? 1 / rates[k] : 0;
+  const parts = Object.entries(pack.base).map(([t, n]) => [`${n} ${BASE_LBL[t]?.[n > 1 ? 1 : 0] || TIER_LBL[t]}`, n * avg(t)]);
+  const base = sum(parts.map(x => x[1]));
+  const dists = [];
+  for (const s of pack.slots) {
+    const hp = s.hits.map(t => [t, p(t)]).filter(([, q]) => q > 0);
+    if (!hp.length && !s.fill) continue;
+    const ps = sum(hp.map(x => x[1])), k = ps > 1 ? 1 / ps : 1; // jamais plus d'une carte par emplacement
+    const rest = Math.max(0, 1 - ps * k), fv = s.fill === 'rev' ? avgRev : s.fill ? avg(s.fill) : 0;
     const d = [];
-    for (const t of tiersList) { const vs = tiers[t]?.vals || []; if (!vs.length || !pp[t]) continue; for (const v of vs) d.push([v, pp[t] / vs.length]); }
-    d.push([restVal, rest]); return d;
-  };
-  const dS = dist(pS, ['IR', 'SIR', 'HR'], 1 - pSsum, avgRev), dR = dist(pR, ['DR', 'UR', 'ACE'], 1 - pRsum, baseRare);
-  let pWin = 0;
-  for (const [vs, ps] of dS) for (const [vr, pr] of dR) if (base + vs + vr >= price) pWin += ps * pr;
-  // Meilleure carte probable : chance de tirer au moins une carte à plus de 20 €
-  return { ...out, ev, parts, ratio: price > 0 ? ev / price : null, pWin, price, rates };
+    for (const [t, q] of hp) { const vs = tiers[t].vals; for (const v of vs) d.push([v, q * k / vs.length]); }
+    if (rest > 0) d.push([fv, rest]);
+    parts.push([s.label, sum(d.map(([v, q]) => v * q))]);
+    dists.push(d);
+  }
+  const ev = sum(parts.map(x => x[1]));
+  // Probabilité qu'un booster vaille au moins son prix : toutes les combinaisons des emplacements « chanceux »
+  let dist = [[base, 1]];
+  for (const d of dists) { const nd = []; for (const [v1, p1] of dist) for (const [v2, p2] of d) nd.push([v1 + v2, p1 * p2]); dist = nd; }
+  const pWin = sum(dist.filter(([v]) => v >= price).map(x => x[1]));
+  return { ...out, ev, parts, ratio: price > 0 ? ev / price : null, pWin, price, rates, pack };
 }
 function verdict(ratio) {
   if (ratio == null) return ['', ''];
@@ -1506,13 +1587,15 @@ function verdict(ratio) {
   if (ratio >= 0.6) return ['low', 'Tu perds un peu en moyenne : on ouvre surtout pour le plaisir.'];
   return ['down', 'Mauvais rapport qualité-prix : acheter les cartes voulues à l\'unité revient bien moins cher.'];
 }
+const winTxt = pw => pw >= 0.995 ? 'presque toujours' : pw > 0 ? '1 sur ' + Math.max(1, Math.round(1 / pw)) : 'quasi jamais';
+const rqCls = pc => pc == null ? '' : pc >= 110 ? 'up' : pc >= 90 ? 'mid' : pc >= 60 ? 'low' : 'down';
 // Bloc « Valeur de l'extension » + « Ouvrir un booster » sur la page d'une extension
 async function renderSetValue(host, set) {
   host.innerHTML = `<h2 class="h">${ic('coins')} Valeur de l'extension</h2><div class="panel"><p class="small" style="margin:0"><span class="spin"></span> Calcul de la valeur des cartes…</p></div>`;
   let st = await loadSetStats(set.id);
   if (!st?.cards?.length) {
     host.innerHTML = `<h2 class="h">${ic('coins')} Valeur de l'extension</h2>
-      <div class="panel"><p style="margin:0 0 10px">Le robot ne suit pas encore cette extension (il relève les extensions des 3 dernières années).</p>
+      <div class="panel"><p style="margin:0 0 10px">Le robot ne suit pas encore cette extension (il relève toute la série Écarlate et Violet et les extensions des 3 dernières années).</p>
       <button class="main" id="svCompute" style="width:100%">${ic('chart')} Calculer maintenant (${(set.cards || []).length} cartes)</button><p class="small" id="svProg" style="margin:8px 0 0"></p></div>`;
     $('#svCompute')?.addEventListener('click', async ev => {
       ev.target.disabled = true;
@@ -1521,15 +1604,17 @@ async function renderSetValue(host, set) {
     });
     return;
   }
-  const era = eraOf(st), price = await packPriceFor(set.id);
-  const noBoosterSet = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(set.id) || /promo|énergie|energie|mcdonald|collection classique/i.test(set.name || '');
-  const rates = noBoosterSet ? null : await ratesFor(st);
-  const a = analyzeSet(st, rates, price);
-  const special = /\.5|^30th/i.test(set.id) || /anniversaire/i.test(set.name || '');
+  const era = eraOf(st), price = await packPriceFor(set.id), def = SET_RATES[set.id];
+  const noBoosterSet = noBooster(set.id, set.name);
+  const rates = noBoosterSet ? null : await ratesFor(st), pack = packFor(st);
+  const a = analyzeSet(st, rates, price, pack, rates ? await extraFor(pack) : {});
+  const special = !def && (/\.5|^30th/i.test(set.id) || /anniversaire/i.test(set.name || ''));
   const [vcls, vtxt] = verdict(a.ratio);
   const pct100 = a.ratio != null ? Math.round(a.ratio * 100) : null;
-  const tierRows = TIER_ORDER.filter(t => a.tiers[t]).map(t => { const x = a.tiers[t]; return `<tr><td>${TIER_LBL[t]}</td><td class="num">${x.n}</td><td class="num">${eur(x.avg)}</td><td class="num">${eur(x.sum)}</td></tr>`; }).join('');
+  const tierRows = TIER_ORDER.filter(t => a.tiers[t] && !a.tiers[t].extra).map(t => { const x = a.tiers[t]; return `<tr><td>${TIER_LBL[t]}</td><td class="num">${x.n}</td><td class="num">${eur(x.avg)}</td><td class="num">${eur(x.sum)}</td></tr>`; }).join('');
+  const rateKeys = TIER_ORDER.filter(k => k !== 'PIKA' && pack.slots.some(s => s.hits.includes(k)) && a.tiers[k]?.vals.length);
   const maxPart = Math.max(...(a.parts || [[0, 1]]).map(x => x[1]), 0.01);
+  const srcTxt = def ? def.src : era === 'me' ? 'moyens de la série Méga-Évolution, mesurés par TCGplayer' : 'moyens de la série Écarlate et Violet, mesurés par TCGplayer';
   host.innerHTML = `
     <h2 class="h">${ic('coins')} Valeur de l'extension</h2>
     <div class="panel">
@@ -1553,33 +1638,33 @@ async function renderSetValue(host, set) {
         <div><b>Rapport qualité-prix</b><div>Pour <b>${eur(price)}</b>, un booster contient en moyenne <b>${eur(a.ev)}</b> de cartes.</div><div class="gv">${vtxt}</div></div>
       </div>
       <div class="kpis" style="margin-top:12px">
-        <div><span>Booster rentable</span><b>${a.pWin >= 0.995 ? 'presque toujours' : a.pWin > 0 ? '1 sur ' + Math.max(1, Math.round(1 / a.pWin)) : 'quasi jamais'}</b></div>
+        <div><span>Booster rentable</span><b>${winTxt(a.pWin)}</b></div>
         <div><span>Prix pour être à l'équilibre</span><b>${eur(a.ev)}</b></div>
       </div>
       <h3 class="h3">D'où vient la valeur moyenne</h3>
       <div class="parts">${a.parts.map(([l, v]) => `<div class="prow"><span>${esc(l)}</span><span class="pbar"><i style="width:${Math.max(2, v / maxPart * 100)}%"></i></span><b>${eur(v)}</b></div>`).join('')}</div>
       <details class="rates"><summary>Taux de tirage utilisés (modifiables)</summary>
-        <div class="rgrid">${['DR', 'UR', 'ACE', 'IR', 'SIR', 'HR'].filter(k => a.tiers[k]).map(k => `<label>${TIER_LBL[k]}<span>1 sur <input type="number" min="1" step="1" inputmode="numeric" data-rate="${k}" value="${rates[k] || ''}"></span></label>`).join('')}</div>
+        <div class="rgrid">${rateKeys.map(k => `<label>${TIER_LBL[k]}<span>1 sur <input type="number" min="1" step="any" inputmode="decimal" data-rate="${k}" value="${rates[k] || ''}"></span></label>`).join('')}</div>
         <button type="button" class="sm" id="rtReset">Rétablir les taux par défaut</button>
       </details>
-      <p class="small" style="margin:10px 0 0">Estimation : taux de tirage ${SET_RATES[set.id] ? SET_RATES[set.id].src : era === 'me' ? 'moyens de la série Méga-Évolution, mesurés par TCGplayer sur des milliers de boosters' : 'moyens mesurés par TCGplayer sur des milliers de boosters'} (non officiels${!SET_RATES[set.id] && era === 'sv' ? ', variables d\'un set à l\'autre' : ''}), prix de revente actuels, sans frais de vente ni état des cartes.${special ? ' Extension spéciale : la composition des boosters peut différer, résultat approximatif.' : ''}</p>`}
+      <p class="small" style="margin:10px 0 0">Estimation : taux de tirage ${srcTxt}, non officiels ; prix de revente actuels, sans frais de vente ni état des cartes.${def?.note ? ' ' + def.note : ''}${special ? ' Extension spéciale : la composition des boosters peut différer, résultat approximatif.' : ''}</p>`}
     </div>`;
   const rerender = () => { statsMem.set(set.id, Promise.resolve(st)); renderSetValue(host, set); };
   $('#ppIn')?.addEventListener('change', async ev => { const v = num(String(ev.target.value).replace(',', '.')); if (v) { await savePackPrice(set.id, v); rerender(); } });
   host.querySelectorAll('[data-rate]').forEach(inp => inp.addEventListener('change', async () => {
     const o = (await idb.get('rates:set:' + set.id).catch(() => null)) || {};
-    const v = parseInt(inp.value, 10); if (v >= 1) o[inp.dataset.rate] = v; else delete o[inp.dataset.rate];
+    const v = parseFloat(String(inp.value).replace(',', '.')); if (v >= 1) o[inp.dataset.rate] = v; else delete o[inp.dataset.rate];
     await idb.set('rates:set:' + set.id, o); rerender();
   }));
   $('#rtReset')?.addEventListener('click', async () => { await idb.del('rates:set:' + set.id); await idb.del('rates:' + era); rerender(); });
 }
-// Résumé pour la liste des extensions (valeur du set et rentabilité du booster)
+// Résumé pour la liste et le classement des extensions (valeur du set et rentabilité du booster)
 async function setSummary(setId) {
   const st = await loadSetStats(setId);
   if (!st?.cards?.length) return null;
-  const nb = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(setId) || /promo|énergie|energie|mcdonald|collection classique/i.test(st.name || '');
-  const a = analyzeSet(st, nb ? null : await ratesFor(st), await packPriceFor(setId));
-  return { total: a.total, ratio: a.ratio ?? null };
+  const rates = noBooster(setId, st.name) ? null : await ratesFor(st), pack = packFor(st), price = await packPriceFor(setId);
+  const a = analyzeSet(st, rates, price, pack, rates ? await extraFor(pack) : {});
+  return { id: setId, name: st.name, total: a.total, ratio: a.ratio ?? null, ev: a.ev ?? null, pWin: a.pWin ?? null, price };
 }
 
 let setFilter = 'all';

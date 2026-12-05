@@ -1,6 +1,1 @@
-{
-  "lang": "fr",
-  "yearsBack": 3,
-  "sets": [],
-  "exclude": []
-}
+{"lang": "fr", "yearsBack": 3, "sets": ["sv01", "sv02", "sv03", "sv03.5", "sv04"], "exclude": []}
