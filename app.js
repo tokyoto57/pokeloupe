@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.5.1';
+const APP_VERSION = '3.5.2';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1387,6 +1387,12 @@ const PACK_RATES = {
   me: { DR: 5, UR: 12, IR: 9, SIR: 101, HR: 1260, ACE: 0 },
   sv: { DR: 6, UR: 15, IR: 13, SIR: 80, HR: 120, ACE: 20 }
 };
+// Taux mesurés pour une extension précise : prioritaires sur les taux moyens de la série
+const SET_RATES = {
+  me04: { rates: { DR: 5, UR: 12, IR: 9, SIR: 83, HR: 956, ACE: 0 }, src: 'mesurés par TCGplayer sur plus de 8 500 boosters de cette extension' },
+  me05: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081, ACE: 0 }, src: 'mesurés par TCGplayer sur cette extension' },
+  me06: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081, ACE: 0 }, src: 'de Nuit Noire mesurés par TCGplayer (même structure de booster), en attendant ceux de cette extension' }
+};
 const TIER_LBL = { C: 'Commune', U: 'Peu commune', R: 'Rare', DR: 'Double rare (ex)', UR: 'Ultra rare', IR: 'Illustration rare', SIR: 'Illustration spéciale', HR: 'Hyper rare (gold)', ACE: 'ACE SPEC' };
 const TIER_ORDER = ['C', 'U', 'R', 'DR', 'ACE', 'UR', 'IR', 'SIR', 'HR'];
 const TIER_RX = [['SIR', /speciale|special illustration/], ['HR', /hyper/], ['IR', /^illustration rare$/], ['DR', /double/], ['UR', /^ultra/], ['ACE', /ace|high tech/], ['U', /^peu commune$/], ['C', /^commune$/], ['R', /^rare( holo)?$|^holo rare$/]];
@@ -1428,9 +1434,10 @@ async function computeSetStatsLocal(set, onProg) {
   return st;
 }
 const eraOf = st => st?.serie === 'me' ? 'me' : st?.serie === 'sv' ? 'sv' : null;
-async function ratesFor(era) {
-  const base = PACK_RATES[era]; if (!base) return null;
-  const o = (await idb.get('rates:' + era).catch(() => null)) || {};
+async function ratesFor(st) {
+  const era = eraOf(st), base = SET_RATES[st?.set]?.rates || PACK_RATES[era]; if (!base) return null;
+  // Taux modifiés à la main : ceux de l'extension, sinon ceux réglés pour toute la série (anciennes versions)
+  const o = { ...((await idb.get('rates:' + era).catch(() => null)) || {}), ...((await idb.get('rates:set:' + st.set).catch(() => null)) || {}) };
   return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, num(o[k]) ?? v]));
 }
 async function packPriceFor(setId) {
@@ -1516,7 +1523,7 @@ async function renderSetValue(host, set) {
   }
   const era = eraOf(st), price = await packPriceFor(set.id);
   const noBoosterSet = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(set.id) || /promo|énergie|energie|mcdonald|collection classique/i.test(set.name || '');
-  const rates = noBoosterSet ? null : await ratesFor(era);
+  const rates = noBoosterSet ? null : await ratesFor(st);
   const a = analyzeSet(st, rates, price);
   const special = /\.5|^30th/i.test(set.id) || /anniversaire/i.test(set.name || '');
   const [vcls, vtxt] = verdict(a.ratio);
@@ -1555,23 +1562,23 @@ async function renderSetValue(host, set) {
         <div class="rgrid">${['DR', 'UR', 'ACE', 'IR', 'SIR', 'HR'].filter(k => a.tiers[k]).map(k => `<label>${TIER_LBL[k]}<span>1 sur <input type="number" min="1" step="1" inputmode="numeric" data-rate="${k}" value="${rates[k] || ''}"></span></label>`).join('')}</div>
         <button type="button" class="sm" id="rtReset">Rétablir les taux par défaut</button>
       </details>
-      <p class="small" style="margin:10px 0 0">Estimation : taux de tirage moyens mesurés par TCGplayer sur des milliers de boosters (non officiels${era === 'sv' ? ', variables d\'un set à l\'autre' : ''}), prix de revente actuels, sans frais de vente ni état des cartes.${special ? ' Extension spéciale : la composition des boosters peut différer, résultat approximatif.' : ''}</p>`}
+      <p class="small" style="margin:10px 0 0">Estimation : taux de tirage ${SET_RATES[set.id] ? SET_RATES[set.id].src : era === 'me' ? 'moyens de la série Méga-Évolution, mesurés par TCGplayer sur des milliers de boosters' : 'moyens mesurés par TCGplayer sur des milliers de boosters'} (non officiels${!SET_RATES[set.id] && era === 'sv' ? ', variables d\'un set à l\'autre' : ''}), prix de revente actuels, sans frais de vente ni état des cartes.${special ? ' Extension spéciale : la composition des boosters peut différer, résultat approximatif.' : ''}</p>`}
     </div>`;
   const rerender = () => { statsMem.set(set.id, Promise.resolve(st)); renderSetValue(host, set); };
   $('#ppIn')?.addEventListener('change', async ev => { const v = num(String(ev.target.value).replace(',', '.')); if (v) { await savePackPrice(set.id, v); rerender(); } });
   host.querySelectorAll('[data-rate]').forEach(inp => inp.addEventListener('change', async () => {
-    const o = (await idb.get('rates:' + era).catch(() => null)) || {};
+    const o = (await idb.get('rates:set:' + set.id).catch(() => null)) || {};
     const v = parseInt(inp.value, 10); if (v >= 1) o[inp.dataset.rate] = v; else delete o[inp.dataset.rate];
-    await idb.set('rates:' + era, o); rerender();
+    await idb.set('rates:set:' + set.id, o); rerender();
   }));
-  $('#rtReset')?.addEventListener('click', async () => { await idb.del('rates:' + era); rerender(); });
+  $('#rtReset')?.addEventListener('click', async () => { await idb.del('rates:set:' + set.id); await idb.del('rates:' + era); rerender(); });
 }
 // Résumé pour la liste des extensions (valeur du set et rentabilité du booster)
 async function setSummary(setId) {
   const st = await loadSetStats(setId);
   if (!st?.cards?.length) return null;
   const nb = /^(mep|svp|mee|sve|swshp|smp)$|^\d{4}/i.test(setId) || /promo|énergie|energie|mcdonald|collection classique/i.test(st.name || '');
-  const a = analyzeSet(st, nb ? null : await ratesFor(eraOf(st)), await packPriceFor(setId));
+  const a = analyzeSet(st, nb ? null : await ratesFor(st), await packPriceFor(setId));
   return { total: a.total, ratio: a.ratio ?? null };
 }
 
