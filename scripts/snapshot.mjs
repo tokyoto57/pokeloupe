@@ -54,8 +54,23 @@ for (const set of tracked) {
     // Prix TCGplayer (USD) en plus : sert quand la base relie une version spéciale au mauvais produit Cardmarket
     let tp = c?.pricing?.tcgplayer;
     const tv = tp && ['holofoil', 'normal', 'unlimited', 'reverse-holofoil', 'reverseHolofoil'].map(k => tp[k]).find(Boolean);
-    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice)];
+    // Ligne compacte pour la valeur de l'extension et le calcul du booster (l'appli applique ses propres règles de prix)
+    const z = v => num(v) || 0;
+    const tpp = k => z(tp?.[k]?.marketPrice ?? tp?.[k]?.midPrice);
+    const brief = (set.cards || []).find(x => x.id === id);
+    const row = [id, c?.name || brief?.name || id, c?.rarity || '',
+      cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'].map(k => z(cm[k])) : [],
+      [tpp('normal'), tpp('holofoil'), tpp('reverse-holofoil') || tpp('reverseHolofoil')]];
+    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row];
   });
+  // Valeurs de toutes les cartes de l'extension (écrasées à chaque relevé)
+  await fs.mkdir(path.join('history', set.id), { recursive: true });
+  await fs.writeFile(path.join('history', set.id, 'stats.json'), JSON.stringify({
+    format: 'pokeloupe-setstats', v: 1, updated: today, set: set.id, name: set.name, serie: set.serie?.id || '',
+    official: set.cardCount?.official || 0, total: set.cardCount?.total || 0,
+    cols: ['id', 'nom', 'rareté', 'cardmarket[avg7,avg30,avg1,trend,avg,avg7-holo,avg30-holo,avg1-holo,trend-holo,avg-holo]', 'tcgplayer[normal,holofoil,reverse]'],
+    cards: res.map(r => r[4])
+  }));
   const file = path.join('history', set.id, month + '.json');
   let data = { days: [], cards: {} };
   try { data = JSON.parse(await fs.readFile(file, 'utf8')); } catch {}

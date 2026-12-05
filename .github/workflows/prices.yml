@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: '23 5 * * *'   # tous les jours vers 6h20 (heure de Paris en hiver)
   workflow_dispatch:        # bouton « Run workflow » pour lancer à la main
+  push:                     # relevé immédiat quand le robot ou sa configuration change
+    branches: [main]
+    paths: ['scripts/**', 'tracked.json', '.github/workflows/prices.yml']
 
 permissions:
   contents: write
