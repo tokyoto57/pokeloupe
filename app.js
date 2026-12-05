@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.6.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1389,7 +1389,7 @@ async function viewSets() {
     const byId = new Map(sets.map(s => [s.id, s]));
     const row = (r, i) => {
       const s = byId.get(r.id), lg = s?.logo ? safeImg(s.logo + '.webp') : '', pc = Math.round(r.ratio * 100);
-      return `<a class="set" href="#set-${encodeURIComponent(r.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(r.id.toUpperCase())}</span>`}</span><span><span class="nm">${i + 1}. ${esc(s?.name || r.name)}</span><span class="small" style="display:block">≈ <b>${eur(r.ev)}</b> de cartes par booster à ${eur(r.price)}</span><span class="small" style="display:block">Booster rentable : ${winTxt(r.pWin)}</span></span><span class="pct rq ${rqCls(pc)}">${pc} %</span></a>`;
+      return `<a class="set" href="#set-${encodeURIComponent(r.id)}"><span class="lgbox">${lg ? `<img class="lg" loading="lazy" src="${esc(lg)}" alt="">` : `<span class="lgph">${esc(r.id.toUpperCase())}</span>`}</span><span><span class="nm">${i + 1}. ${esc(s?.name || r.name)}</span><span class="small" style="display:block">≈ <b>${eur(r.ev)}</b> de cartes par booster à ${eur(r.price)}</span><span class="small" style="display:block">Booster rentable : ${winTxt(r.pWin)}</span>${SET_RATES[r.id]?.special ? '<span class="small" style="display:block">Set spécial : vendu en coffrets, souvent plus cher</span>' : ''}</span><span class="pct rq ${rqCls(pc)}">${pc} %</span></a>`;
     };
     if ($('#setRankBox') !== box) return;
     box.innerHTML = res.length ? `<p class="small" style="margin:12px 2px 10px">Valeur moyenne des cartes d'un booster comparée à son prix (6 € par défaut, à régler dans chaque extension). Les boosters des anciennes extensions et des sets spéciaux coûtent souvent plus cher : mets leur vrai prix pour un classement juste.</p><div class="list">${res.map(row).join('')}</div>` : '<p class="empty">Pas encore de données de prix pour le classement.</p>';
@@ -1436,32 +1436,32 @@ const PACK_RATES = {
 const TCG = 'mesurés par TCGplayer sur cette extension';
 const TCG8K = 'mesurés par TCGplayer sur plus de 8 000 boosters de cette extension';
 const NOPATTERN = 'Les motifs Poké Ball et Master Ball ne sont pas comptés : la base de prix ne les distingue pas.';
-const BBWF = { rates: { DR: 5, UR: 17, IR: 6, SIR: 80, BWR: 1800 }, src: 'mesurés par TCGplayer (Rare Noir Blanc : estimation de la communauté)', note: NOPATTERN };
+const BBWF = { rates: { DR: 5, UR: 17, IR: 6, SIR: 80, BWR: 1800 }, src: 'mesurés par TCGplayer (Rare Noir Blanc : estimation de la communauté)', note: NOPATTERN, special: true };
 const SET_RATES = {
   sv01: { rates: { DR: 7, UR: 15, IR: 13, SIR: 32, HR: 54 }, src: TCG },
   sv02: { rates: { DR: 7.3, UR: 15, IR: 13, SIR: 31.5, HR: 54 }, src: TCG },
   sv03: { rates: { DR: 7.3, UR: 15, IR: 13, SIR: 32, HR: 52 }, src: TCG8K },
-  'sv03.5': { rates: { DR: 7.5, UR: 16, IR: 13, SIR: 32, HR: 51.5 }, src: TCG },
+  'sv03.5': { rates: { DR: 7.5, UR: 16, IR: 13, SIR: 32, HR: 51.5 }, src: TCG, special: true },
   sv04: { rates: { DR: 6.4, UR: 15, IR: 13, SIR: 47, HR: 82 }, src: TCG },
-  'sv04.5': { rates: { SR: 4, SUR: 13, DR: 7.5, UR: 15, IR: 14, SIR: 58, HR: 62 }, src: 'mesurés par TCGplayer sur 1 500 boosters de cette extension' },
+  'sv04.5': { rates: { SR: 4, SUR: 13, DR: 7.5, UR: 15, IR: 14, SIR: 58, HR: 62 }, src: 'mesurés par TCGplayer sur 1 500 boosters de cette extension', special: true },
   sv05: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 86, HR: 139 }, src: TCG8K },
   sv06: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 86, HR: 146 }, src: TCG8K },
-  'sv06.5': { rates: { DR: 5, UR: 15, ACE: 20, IR: 12, SIR: 65, HR: 143 }, src: 'estimés par la communauté (TCGplayer n\'a pas publié de mesure pour cette extension)' },
+  'sv06.5': { rates: { DR: 5, UR: 15, ACE: 20, IR: 12, SIR: 65, HR: 143 }, src: 'estimés par la communauté (TCGplayer n\'a pas publié de mesure pour cette extension)', special: true },
   sv07: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 90, HR: 137 }, src: TCG8K },
   sv08: { rates: { DR: 6, UR: 15, ACE: 20, IR: 13, SIR: 87, HR: 189 }, src: TCG8K },
-  'sv08.5': { rates: { DR: 6, UR: 13, ACE: 21, SIR: 45, HR: 180 }, src: 'mesurés par TCGplayer sur 1 200 boosters de cette extension', note: NOPATTERN },
+  'sv08.5': { rates: { DR: 6, UR: 13, ACE: 21, SIR: 45, HR: 180 }, src: 'mesurés par TCGplayer sur 1 200 boosters de cette extension', note: NOPATTERN, special: true },
   sv09: { rates: { DR: 6, UR: 15, IR: 13, SIR: 86, HR: 137 }, src: TCG8K },
   sv10: { rates: { DR: 5, UR: 16, IR: 12, SIR: 94, HR: 149 }, src: TCG8K },
   'sv10.5b': BBWF,
   'sv10.5w': BBWF,
   me01: { rates: { DR: 5, UR: 12, IR: 9, SIR: 101, HR: 1260 }, src: TCG },
   me02: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1260 }, src: 'mesurés par TCGplayer sur 5 000 boosters de cette extension' },
-  'me02.5': { rates: { DR: 5, UR: 21, MAR: 29, IR: 9, SIR: 70, HR: 540 }, src: 'mesurés par TCGplayer sur plus de 2 000 boosters de cette extension' },
+  'me02.5': { rates: { DR: 5, UR: 21, MAR: 29, IR: 9, SIR: 70, HR: 540 }, src: 'mesurés par TCGplayer sur plus de 2 000 boosters de cette extension', special: true },
   me03: { rates: { DR: 5, UR: 12, IR: 9, SIR: 81, HR: 1786 }, src: TCG },
   me04: { rates: { DR: 5, UR: 12, IR: 9, SIR: 83, HR: 956 }, src: 'mesurés par TCGplayer sur plus de 8 500 boosters de cette extension' },
   me05: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081 }, src: 'mesurés par TCGplayer sur plus de 4 000 boosters de cette extension' },
   me06: { rates: { DR: 5, UR: 12, IR: 9, SIR: 80, HR: 1081 }, src: 'de Nuit Noire mesurés par TCGplayer (même structure de booster), en attendant ceux de cette extension' },
-  '30th': { pack: PACK_30TH, rates: { IR: 5, CC: 10, DR: 4.5, SIR: 21, FUR: 100, RGB: 3200, PIKA: 1 }, src: 'comptés par la communauté sur plus de 4 000 boosters ouverts en vidéo (RGB : estimation)' }
+  '30th': { pack: PACK_30TH, rates: { IR: 5, CC: 10, DR: 4.5, SIR: 21, FUR: 100, RGB: 3200, PIKA: 1 }, src: 'comptés par la communauté sur plus de 4 000 boosters ouverts en vidéo (RGB : estimation)', special: true }
 };
 const TIER_LBL = { C: 'Commune', U: 'Peu commune', R: 'Rare', DR: 'Double rare (ex)', ACE: 'ACE SPEC', SR: 'Chromatique (shiny)', SUR: 'Chromatique ultra rare', UR: 'Ultra rare', MAR: 'Méga attaque rare', IR: 'Illustration rare', SIR: 'Illustration spéciale', HR: 'Hyper rare (gold)', BWR: 'Rare Noir Blanc', PIKA: 'Pikachu', CC: 'Collection Classique', FUR: 'Futuriste rare', RGB: 'RGB rare' };
 const BASE_LBL = { C: ['commune', 'communes'], U: ['peu commune', 'peu communes'] };
@@ -1632,6 +1632,7 @@ async function renderSetValue(host, set) {
     <h2 class="h">${ic('spark')} Ouvrir un booster</h2>
     <div class="panel">
       ${!rates || !a.boosterOk ? `<p style="margin:0">${noBoosterSet ? 'Cette extension n\'est pas vendue en boosters classiques (promos, énergies, coffrets) : pas de calcul de booster.' : rates ? 'Composition des boosters inhabituelle pour cette extension (raretés différentes) : calcul désactivé pour ne pas te donner un chiffre faux.' : 'Le calcul du booster est disponible pour les extensions Écarlate et Violet et Méga-Évolution (structure des boosters connue).'}</p>` : `
+      ${def?.special ? '<p class="small" style="margin:0 0 8px">Set spécial : pas de display, les boosters sont vendus en coffrets (ETB, blisters…). Mets le prix d\'un booster dans le coffret que tu achètes.</p>' : ''}
       <label class="pprice">Prix d'un booster <span class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" id="ppIn" inputmode="decimal" min="0.5" step="0.1" value="${price.toFixed(2)}" aria-label="Prix d'un booster en euros"><span>€</span></span></label>
       <div class="gauge ${vcls}">
         <div class="gnum">${pct100}<small>%</small></div>
