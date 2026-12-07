@@ -6,7 +6,7 @@ on:
   workflow_dispatch:        # bouton « Run workflow » pour lancer à la main
   push:                     # relevé immédiat quand le robot ou sa configuration change
     branches: [main]
-    paths: ['scripts/**', 'tracked.json', '.github/workflows/prices.yml']
+    paths: ['scripts/snapshot.mjs', 'tracked.json', '.github/workflows/prices.yml']
 
 permissions:
   contents: write
