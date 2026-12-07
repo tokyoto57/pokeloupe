@@ -256,7 +256,9 @@ async function dealabsDeals() {
     for (const b of r.txt.match(/<item[\s>][\s\S]*?<\/item>/gi) || []) {
       const t = clean(tagOf(b, 'title')), u = absUrl(clean(tagOf(b, 'link')), r.url), desc = clean(tagOf(b, 'description')).slice(0, 600);
       if (!t || !u) continue;
-      if (!POKE.test(t + ' ' + desc) || !DEAL_PRODUCT.test(t) || DEAL_NO.test(t) || (FOREIGN.test(t) && !/fran[çc]ais/i.test(t))) continue;
+      const why = !POKE.test(t + ' ' + desc) ? 'pas Pokémon' : !DEAL_PRODUCT.test(t) ? 'pas un produit JCC' : DEAL_NO.test(t) ? 'autre produit' : (FOREIGN.test(t) && !/fran[çc]ais/i.test(t)) ? 'pas en français' : '';
+      log(`[bons plans] ${why ? '✗ ' + why : '✓'} : ${t.slice(0, 110)}${/pepper:merchant/i.test(b) ? '' : ' (sans balise marchand)'}`);
+      if (why) continue;
       // Les flux Pepper donnent le marchand et le prix dans une balise dédiée
       const pm = b.match(/<pepper:merchant\b([^>]*)\/?>/i)?.[1] || '';
       const merchant = decode((pm.match(/name=["']([^"']*)["']/i) || [])[1] || '');
