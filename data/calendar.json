@@ -1,10 +1,21 @@
 {
-  "format": "pokeloupe-calendar",
-  "updated": "2026-12-07",
-  "note": "Repères ajoutés à la main ; le reste du calendrier est relevé automatiquement par le robot Actu.",
-  "items": [
-    { "date": "2027-01-23", "t": "Avant-premières Poings Fluides", "type": "Tournoi", "desc": "Tournois d'avant-première Play! Pokémon dans les boutiques participantes, deux semaines avant la sortie.", "u": "https://www.pokekalos.fr/news/actualites-l-extension-jcc-mega-evolution-poings-fluides-arrive-le-6-fevrier-2027-2908.html" },
-    { "date": "2027-02-06", "t": "Méga-Évolution – Poings Fluides (ME07)", "type": "Extension", "desc": "Plus de 110 cartes et l'arrivée des Méga-Évolution Z (Méga-Lucario Z-ex, Méga-Absol Z-ex, Méga-Carchacrok Z-ex). Les extensions sortent désormais le samedi.", "u": "https://www.pokebip.com/news/7645/jcc-pokemon-nouvelle-extension-mega-evolution-poings-fluides" },
-    { "date": "2027-02-19", "t": "MEGA x MEGA Parade (Japon)", "type": "Japon", "region": "Japon", "desc": "Set japonais « high-class » avec Méga-Raichu ; une version française est probable plus tard en 2027, rien d'officiel.", "u": "https://www.wargamer.com/pokemon-trading-card-game/mega-x-mega-parade-raichu" }
-  ]
+ "format": "pokeloupe-calendar",
+ "updated": "2026-12-07",
+ "note": "Repères ajoutés à la main (sorties en France uniquement) ; le reste du calendrier est relevé automatiquement par le robot Actu.",
+ "items": [
+  {
+   "date": "2027-01-23",
+   "t": "Avant-premières Poings Fluides",
+   "type": "Tournoi",
+   "desc": "Tournois d'avant-première Play! Pokémon dans les boutiques participantes, deux semaines avant la sortie.",
+   "u": "https://www.pokekalos.fr/news/actualites-l-extension-jcc-mega-evolution-poings-fluides-arrive-le-6-fevrier-2027-2908.html"
+  },
+  {
+   "date": "2027-02-06",
+   "t": "Méga-Évolution – Poings Fluides (ME07)",
+   "type": "Extension",
+   "desc": "Plus de 110 cartes et l'arrivée des Méga-Évolution Z (Méga-Lucario Z-ex, Méga-Absol Z-ex, Méga-Carchacrok Z-ex). Les extensions sortent désormais le samedi.",
+   "u": "https://www.pokebip.com/news/7645/jcc-pokemon-nouvelle-extension-mega-evolution-poings-fluides"
+  }
+ ]
 }

@@ -107,11 +107,7 @@ const SOURCES = [
   { id: 'lorenzone', name: 'LorenZone', lang: 'fr', kind: 'multi', feeds: ['https://lorenzone.fr/blogs/news.atom'] },
   { id: 'gamewave', name: 'Gamewave', lang: 'fr', kind: 'multi', feeds: [], list: { url: 'https://gamewave.fr/pokemon-tcg/', rx: /gamewave\.fr\/pokemon-tcg\/[a-z0-9-]{12,}\/?$/i } },
   { id: 'dexerto', name: 'Dexerto', lang: 'fr', kind: 'multi', feeds: ['https://www.dexerto.fr/feed/'], list: { url: 'https://www.dexerto.fr/pokemon/', rx: /dexerto\.fr\/pokemon\/[a-z0-9-]+-\d+\/?$/i } },
-  { id: 'breakflip', name: 'Breakflip', lang: 'fr', kind: 'multi', feeds: [], wp: 'https://www.breakflip.com/wp-json/wp/v2/posts?search=pok%C3%A9mon&per_page=40&_fields=title,link,date,excerpt' },
   { id: 'pokecardex', name: 'Pokécardex', lang: 'fr', kind: 'tcg', need: /^\s*\[(FR|JP|EN|US|CN|KR)\]|extension|coffret|booster|display|\betb\b|sortie|r[ée]v[ée]l|d[ée]voil|secret|illustration|pr[ée]commande/i, feeds: ['https://www.pokecardex.com/forums/app.php/feed/news', 'https://www.pokecardex.com/forums/feed.php?mode=news'] },
-  { id: 'chocobonplan', name: 'ChocoBonPlan', lang: 'fr', kind: 'deals', feeds: ['https://www.chocobonplan.com/feed/'], wp: 'https://www.chocobonplan.com/wp-json/wp/v2/posts?search=pokemon&per_page=40&_fields=title,link,date,excerpt', list: { url: 'https://www.chocobonplan.com/bons-plans/cartes-a-jouer/cartes-pokemon', rx: /chocobonplan\.com\/bons-plans\/cartes-a-jouer\/cartes-pokemon\/[a-z0-9-]+\/?$/i } },
-  { id: 'pokeguardian', name: 'PokeGuardian', lang: 'en', kind: 'tcg', feeds: [], list: { url: 'https://www.pokeguardian.com/', rx: /pokeguardian\.com\/\d+_[a-z0-9-]+$/i } },
-  { id: 'pokebeach', name: 'PokéBeach', lang: 'en', kind: 'tcg', feeds: ['https://www.pokebeach.com/feed', 'https://www.pokebeach.com/forums/forums/front-page-news.18/index.rss'] }
 ];
 
 async function fromSource(src) {
@@ -172,6 +168,9 @@ async function fromSource(src) {
 // ---- Tri et classement des articles ----
 const EXCLUDE = /moncolle|\bpeluches?\b|\bpocket\b|pok[eé]mon go\b|\bgo fest|pok[eé]mon unite|pok[eé]mon sleep|pok[eé]mon champions|pok[eé]mon presents|jcc pok[eé]mon live|tcg live|\banime\b|s[ée]rie anim[ée]e|\bfilm\b|\bswitch\b/i;
 const TCG = /\bjcc\b|\btcg\b|\bcartes?\b|\bextensions?\b|\bboosters?\b|\bdisplays?\b|\bcoffrets?\b|\betb\b|\bbundles?\b|pok[eé]box|\btripacks?\b|\bblisters?\b|pr[ée]-?commandes?|pre-?orders?|\bcards?\b|\bexpansions?\b|elite trainer|premium collection|booster box|\bmini tins?\b|illustration (sp[ée]ciale )?rare|secret rare|[a-zé]-ex\b|m[ée]ga-[ée]volution/i;
+const FOREIGN = /\[(JP|CN|KR|EN|US|TW|TH)\]|\bjapon(ais|aise|aises)?\b|\bjapan(ese)?\b|\bchin(e|ois|oise|oises)\b|\bchina\b|\bcor[ée]e(n|nne|ns|nnes)?\b|\bkorea|\bta[iï]wan|tha[iï]land|\basie\b|asiatique|version (anglaise|japonaise|chinoise|cor[ée]enne)|en anglais|\bimport(s|[ée]e?s?)?\b|\bgem pack/i;
+let FR_SETS = []; // noms d'extensions françaises annoncées (remplis avec le calendrier)
+const aboutFrSet = t => { const n = noAcc(t); return /\[FR\]/i.test(t) || FR_SETS.some(x => n.includes(x)); };
 const POKE = /pok[eé]mon|\bjcc\b|pikachu|m[ée]ga-?[ée]volution|\bme0?\d{1,2}\b|\bev\d|dracaufeu|[ée]voli\b|lucario|rayquaza|amphinobi|mewtwo/i;
 function tagFor(t, src) {
   if (src.kind === 'deals') return 'bonplan';
@@ -243,12 +242,46 @@ async function pokekalosCalendar() {
   return out;
 }
 
+// ---- Bons plans : flux RSS publics de Dealabs (groupe Pokémon), produits du JCC en français ----
+const DEAL_FEEDS = ['https://www.dealabs.com/rss/groupe/pokemon', 'https://www.dealabs.com/rss/groupe/cartes-pokemon'];
+const DEAL_PRODUCT = /booster|display|coffret|\betb\b|dresseur d.?[ée]lite|tripack|bundle|pok[ée]box|collection|mini-?bo[iî]te|mini-?tin|\btin\b|\bjcc\b|cartes? pok[ée]mon|portfolio|classeur/i;
+const DEAL_NO = /peluche|figurine(?!.*booster)|\bswitch\b|jeu vid[ée]o|nintendo|lego|t-?shirt|\bmug\b|pyjama|sweat|chaussettes?|sac [àa] dos|montre|veilleuse|puzzle|\bpocket\b/i;
+const toNum = v => { const x = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(x) ? Math.round(x * 100) / 100 : null; };
+async function dealabsDeals() {
+  for (const f of DEAL_FEEDS) {
+    const r = await fetchText(f);
+    log(`[bons plans] ${f} → ${r.status || r.err}`);
+    if (!r.ok || !/<(rss|feed)[\s>]/i.test(r.txt.slice(0, 3000))) continue;
+    const out = [];
+    for (const b of r.txt.match(/<item[\s>][\s\S]*?<\/item>/gi) || []) {
+      const t = clean(tagOf(b, 'title')), u = absUrl(clean(tagOf(b, 'link')), r.url), desc = clean(tagOf(b, 'description')).slice(0, 600);
+      if (!t || !u) continue;
+      if (!POKE.test(t + ' ' + desc) || !DEAL_PRODUCT.test(t) || DEAL_NO.test(t) || (FOREIGN.test(t) && !/fran[çc]ais/i.test(t))) continue;
+      // Les flux Pepper donnent le marchand et le prix dans une balise dédiée
+      const pm = b.match(/<pepper:merchant\b([^>]*)\/?>/i)?.[1] || '';
+      const merchant = decode((pm.match(/name=["']([^"']*)["']/i) || [])[1] || '');
+      const price = toNum((pm.match(/price=["']([^"']*)["']/i) || [])[1]) ?? priceIn(t);
+      const pd = Date.parse(clean(tagOf(b, 'pubDate')));
+      out.push({ t, u, d: Number.isFinite(pd) ? new Date(pd).toISOString() : now.toISOString(), src: 'dealabs', price, merchant });
+    }
+    log(`[bons plans] ${out.length} bons plans Pokémon retenus`);
+    return { ok: true, deals: out };
+  }
+  return { ok: false, deals: [] };
+}
+
 // ---- Programme principal ----
 
 
+const pkCal = await pokekalosCalendar().catch(e => { log('[calendrier] erreur', e.message); return []; });
+let curated = [];
+try { curated = JSON.parse(await fs.readFile('data/calendar.json', 'utf8')).items || []; } catch {}
+FR_SETS = [...new Set([...pkCal.map(e => (e.t.match(/\s[—–-]\s([^—–-]{4,})$/) || [])[1]), ...curated.filter(e => /extension/i.test(e.type || '')).map(e => e.t.replace(/^m[ée]ga-[ée]volution\s*[—–-]\s*/i, '').replace(/\s*\(.*\)$/, ''))].filter(Boolean).map(x => noAcc(x.trim())))];
+log('[france] extensions françaises à venir : ' + FR_SETS.join(', '));
 const SRC = Object.fromEntries(SOURCES.map(s => [s.id, s]));
 function keep(t, desc, src) {
-  if (!src || EXCLUDE.test(t)) return false;
+  if (!src || src.lang !== 'fr' || EXCLUDE.test(t)) return false;
+  if (FOREIGN.test(t) && !aboutFrSet(t)) return false;
   const txt = t + ' ' + (desc || '').slice(0, 200);
   if (src.need && !src.need.test(t)) return false;
   if (src.kind === 'poke' && !TCG.test(txt)) return false;
@@ -289,19 +322,23 @@ for (const i of fresh) {
     const sentence = (i._desc || '').split(/(?<=[.!?])\s+/).find(x => RELEASE_WORDS.test(x) && datesIn(x, i.d).length);
     if (sentence) dates = datesIn(sentence, i.d);
   }
-  const region = /\[JP\]|japon|japan|japanese|\bjp\b/i.test(i.t) ? 'Japon' : /chine|china|chinese|\[CN\]/i.test(i.t) ? 'Chine' : /cor[ée]e|korea/i.test(i.t) ? 'Corée' : '';
-  for (const date of dates.slice(0, 1)) if (date >= today && date <= maxDate) autoCal.push({ date, t: i.t, u: i.u, src: i.src, lang: i.lang, price: i.price ?? null, auto: true, ...(region ? { region } : {}) });
+  if (FOREIGN.test(i.t)) continue;
+  for (const date of dates.slice(0, 1)) if (date >= today && date <= maxDate) autoCal.push({ date, t: i.t, u: i.u, src: i.src, lang: i.lang, price: i.price ?? null, auto: true });
 }
 const keepPrevAuto = (prev.calendar || []).filter(e => e.auto && e.lang === 'fr' && e.date >= today && !autoCal.some(x => x.u === e.u));
-const pkCal = await pokekalosCalendar().catch(e => { log('[calendrier] erreur', e.message); return []; });
 const calendar = [...(pkCal.length ? pkCal : (prev.calendar || []).filter(e => e.src === 'pokekalos-cal' && e.date >= today)), ...autoCal, ...keepPrevAuto]
   .filter(e => e.date >= today).sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 80);
 
 for (const i of items) delete i._desc;
-const sources = results.map(({ src, items, via }) => ({ id: src.id, name: src.name, lang: src.lang, n: items.length, ok: !!via }));
-const out = { format: 'pokeloupe-news', v: 1, updated: now.toISOString(), sources, items, calendar };
-const same = JSON.stringify({ items: prev.items, calendar: prev.calendar }) === JSON.stringify({ items, calendar });
+// Bons plans : on garde ceux des 30 derniers jours (l'appli n'affiche que les plus récents)
+const dl = await dealabsDeals().catch(e => { log('[bons plans] erreur', e.message); return { ok: false, deals: [] }; });
+const dealsByUrl = new Map();
+for (const x of [...dl.deals, ...(prev.deals || [])]) if (!dealsByUrl.has(x.u)) dealsByUrl.set(x.u, x);
+const deals = [...dealsByUrl.values()].filter(x => x.d >= new Date(Date.now() - 30 * 864e5).toISOString()).sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 60);
+const sources = [...results.map(({ src, items, via }) => ({ id: src.id, name: src.name, lang: src.lang, n: items.length, ok: !!via })), { id: 'dealabs', name: 'Dealabs', lang: 'fr', n: dl.deals.length, ok: dl.ok }];
+const out = { format: 'pokeloupe-news', v: 1, updated: now.toISOString(), sources, items, calendar, deals };
+const same = JSON.stringify({ items: prev.items, calendar: prev.calendar, deals: prev.deals }) === JSON.stringify({ items, calendar, deals });
 if (same && prev.updated) { console.log('Rien de nouveau dans l\'actu.'); process.exit(0); }
 await fs.mkdir('history', { recursive: true });
 await fs.writeFile(OUT, JSON.stringify(out));
-console.log(`Actu : ${items.length} articles (${fresh.length} lus maintenant), ${calendar.length} dates à venir. Sources OK : ${sources.filter(s => s.ok).map(s => s.name).join(', ') || 'aucune'}.`);
+console.log(`Actu : ${items.length} articles (${fresh.length} lus maintenant), ${calendar.length} dates à venir, ${deals.length} bons plans. Sources OK : ${sources.filter(s => s.ok).map(s => s.name).join(', ') || 'aucune'}.`);
