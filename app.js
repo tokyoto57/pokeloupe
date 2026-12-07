@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.7.2';
+const APP_VERSION = '3.8.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -675,7 +675,7 @@ function tileHtml(c, { owned = 0, miss = false, variant = '' } = {}) {
 
 // ---------- Vues ----------
 const view = $('#view');
-const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, reglages: viewSettings };
+const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, actu: (...a) => viewNews(...a), reglages: viewSettings };
 // Quelques vraies cartes de la dernière extension, pour l'ambiance
 let featuredP = null;
 function featured() {
@@ -1127,6 +1127,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   flame: '<path d="M12 21c-4 0-7-2.8-7-6.6 0-3.1 2.2-5 3.6-7 .3 1.7 1.2 2.9 2.4 3.4C11 7.4 12.4 5 15 3c-.3 2.9 1 4.6 2.3 6.3C18.4 10.8 19 12.4 19 14.4 19 18.2 16 21 12 21z"/>',
   clock: '<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/>',
+  news: '<path d="M4 5h12v14H6a2 2 0 0 1-2-2zM16 9h4v8a2 2 0 0 1-2 2h-2M7 9h6M7 12h6M7 15h4"/>',
   grade: '<path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>',
   paw: '<path d="M12 13c-3 0-6 3.2-6 5.6 0 1.5 1.3 2.4 2.8 2.4 1.2 0 2-.6 3.2-.6s2 .6 3.2.6c1.5 0 2.8-.9 2.8-2.4 0-2.4-3-5.6-6-5.6zM6.5 11a2 2.4 0 1 0 0-4.8 2 2.4 0 0 0 0 4.8zM17.5 11a2 2.4 0 1 0 0-4.8 2 2.4 0 0 0 0 4.8zM9.5 7.5a2 2.5 0 1 0 0-5 2 2.5 0 0 0 0 5zM14.5 7.5a2 2.5 0 1 0 0-5 2 2.5 0 0 0 0 5z"/>'
 };
@@ -1830,6 +1831,163 @@ async function viewSet(id) {
   view.querySelectorAll('#setFilterSeg button').forEach(b => b.addEventListener('click', () => { setFilter = b.dataset.f; view.querySelectorAll('#setFilterSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   draw();
   if (cards.length) renderSetValue($('#setValue'), set);
+}
+
+// --- Actu : prochaines sorties, nouveautés, articles, marché, ton classeur ---
+let newsFilter = 'all', newsShow = 12, newsFr = false, marketTab = 'up', calAll = false;
+const NEWS_TAGS = { sortie: 'Sortie', produit: 'Produit', cartes: 'Cartes', bonplan: 'Bon plan', jeu: 'Jeu', actu: 'Actu' };
+const getJson = async url => { try { const r = await fetch(url, { cache: 'no-cache' }); if (r.ok) return await r.json(); } catch {} return null; };
+function agoTxt(d) {
+  const t = Date.parse(d); if (!t) return '';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 60) return `il y a ${Math.max(1, m)} min`;
+  const h = Math.round(m / 60); if (h < 24) return `il y a ${h} h`;
+  const j = Math.round(h / 24); if (j === 1) return 'hier'; if (j < 7) return `il y a ${j} jours`;
+  return 'le ' + new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+}
+const dayDiff = date => Math.round((new Date(date + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
+const untilTxt = date => { const d = dayDiff(date); return d < 0 ? (d === -1 ? 'hier' : `il y a ${-d} jours`) : d === 0 ? "aujourd'hui" : d === 1 ? 'demain' : `dans ${d} jours`; };
+// Fusionne les calendriers (page « prochaines sorties », repères ajoutés à la main, dates repérées dans les articles) sans doublons
+const CAL_STOP = new Set(['pokemon', 'extension', 'evolution', 'collection', 'coffret', 'sortie', 'arrive', 'premium', 'booster', 'boosters', 'cartes', 'nouvelle', 'nouveau', 'revealed', 'release', 'janvier', 'fevrier', 'avril', 'juillet', 'septembre', 'octobre', 'novembre', 'decembre', 'february', 'january']);
+const calWords = t => new Set(normName(t).split(' ').filter(w => w.length >= 5 && !CAL_STOP.has(w)));
+function mergeCalendar(lists) {
+  const out = [];
+  for (const e of lists.flat()) {
+    if (!e?.date || !e.t || e.date < today()) continue;
+    const w = calWords(e.t);
+    const dup = out.find(x => x.date === e.date && (x.t === e.t || ((x.auto || e.auto) && [...w].some(k => x.w.has(k)))));
+    if (dup) { if (dup.price == null && e.price != null) dup.price = e.price; if (!dup.desc && e.desc) dup.desc = e.desc; continue; }
+    out.push({ ...e, w });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.auto ? 1 : 0) - (b.auto ? 1 : 0)));
+}
+// Regroupe les produits d'un même jour (« Monopack » ×5 au même prix → une ligne)
+function calDayRows(items) {
+  const suffix = s => (String(s).match(/\s[—–-]\s([^—–-]+)$/) || [])[1]?.trim() || '';
+  const sfx = items.length > 1 && items.every(e => !e.auto && suffix(e.t) && suffix(e.t) === suffix(items[0].t)) ? suffix(items[0].t) : '';
+  const strip = t => sfx ? t.replace(/\s[—–-]\s[^—–-]+$/, '').trim() : t;
+  const groups = [];
+  for (const e of items) {
+    const name = strip(e.t), first = name.split(/\s+/)[0];
+    const g = !e.auto && /^(boosters?|monopacks?|mini-?bo[iî]tes?|pok[ée]box|tripacks?|blisters?|duopacks?|decks?|coffrets?)$/i.test(first) && groups.find(x => x.first === first && x.price === e.price && !x.e.auto);
+    if (g) g.more.push(name); else groups.push({ first, price: e.price, e: { ...e, name }, more: [] });
+  }
+  const plural = w => /s$|x$/i.test(w) ? w : w + 's';
+  return { sfx, rows: groups.map(g => g.more.length ? { ...g.e, name: `${plural(g.first)} (${g.more.length + 1} modèles)`, sub: [g.e.name, ...g.more].map(n => n.replace(new RegExp('^' + g.first + '\\s*', 'i'), '')).join(' · ') } : g.e) };
+}
+async function viewNews() {
+  $('#title').textContent = 'Actu';
+  view.innerHTML = '<p class="empty"><span class="spin"></span> Chargement de l\'actu…</p>';
+  const [news, market, cur] = await Promise.all([getJson('history/news.json'), getJson('history/market.json'), getJson('data/calendar.json')]);
+  if (location.hash.slice(1) !== 'actu') return;
+  const srcName = id => news?.sources?.find(s => s.id === id)?.name || (id === 'pokekalos-cal' ? 'Pokekalos' : id);
+  const cal = mergeCalendar([(news?.calendar || []).filter(e => !e.auto), (cur?.items || []), (news?.calendar || []).filter(e => e.auto)]);
+  const days = [...new Set(cal.map(e => e.date))];
+  const shownDays = calAll ? days : days.slice(0, 5);
+  const dayHtml = date => {
+    const { sfx, rows } = calDayRows(cal.filter(e => e.date === date));
+    const d = new Date(date + 'T12:00:00');
+    return `<div class="calday">
+      <div class="cdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString('fr-FR', { month: 'short' })}</span>${date.slice(0, 4) !== today().slice(0, 4) ? `<small>${date.slice(0, 4)}</small>` : ''}</div>
+      <div class="cbody">
+        <div class="cwhen">${d.toLocaleDateString('fr-FR', { weekday: 'long' })} · ${untilTxt(date)}${sfx ? ` · <b>${esc(sfx)}</b>` : ''}</div>
+        ${rows.map(e => `<div class="crow">
+          <div class="cline">${e.u ? `<a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(e.name || e.t)}</a>` : `<span>${esc(e.name || e.t)}</span>`}${e.price != null ? `<b class="cp">${eur(e.price)}</b>` : ''}</div>
+          <div class="cmeta">${e.type ? `<span class="ctag">${esc(e.type)}</span>` : ''}${e.region ? `<span class="ctag reg">${esc(e.region)}</span>` : ''}${e.auto ? `<span class="small">repéré dans l'actu · ${esc(srcName(e.src))}${e.lang === 'en' ? ' · EN' : ''}</span>` : ''}</div>
+          ${e.sub ? `<div class="small">${esc(e.sub)}</div>` : ''}${e.desc ? `<div class="small">${esc(e.desc)}</div>` : ''}
+        </div>`).join('')}
+      </div></div>`;
+  };
+  // Nouveautés : extensions sorties récemment, cartes et extensions ajoutées à la base
+  const fresh = [
+    ...(market?.base || []).filter(e => e.d >= daysAgo(30)).map(e => ({ d: e.d, html: `<a class="frow" href="#set-${encodeURIComponent(e.id)}">${ic('plus')}<span>${e.type === 'set' ? `Nouvelle extension dans l'appli : <b>${esc(e.name)}</b> (${e.n} cartes)` : `<b>${e.n} nouvelle${e.n > 1 ? 's' : ''} carte${e.n > 1 ? 's' : ''}</b> dans ${esc(e.name)}`}</span><span class="small">${agoTxt(e.d + 'T12:00:00')}</span></a>` })),
+    ...(market?.releases || []).filter(r => r.date <= today()).map(r => ({ d: r.date, html: `<a class="frow" href="#set-${encodeURIComponent(r.id)}">${r.logo ? `<img src="${esc(safeImg(r.logo + '.webp'))}" alt="" loading="lazy">` : ic('layers')}<span><b>${esc(r.name)}</b> · ${r.n} cartes</span><span class="small">sortie ${untilTxt(r.date)}</span></a>` }))
+  ].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 6);
+  const sources = (news?.sources || []).filter(s => s.ok).map(s => s.name);
+  view.innerHTML = `
+    <h2 class="h" style="margin-top:0">${ic('clock')} Prochaines sorties</h2>
+    ${days.length ? `<div class="panel cal">${shownDays.map(dayHtml).join('')}
+      ${days.length > shownDays.length ? `<button type="button" class="sm" id="calMore" style="width:100%;margin-top:10px">Voir tout le calendrier (${days.length} dates)</button>` : ''}</div>` : '<p class="empty">Pas encore de dates : le robot relève le calendrier toutes les 6 heures.</p>'}
+    ${fresh.length ? `<h2 class="h">${ic('spark')} Nouveau dans l'appli</h2><div class="panel fresh">${fresh.map(x => x.html).join('')}</div>` : ''}
+    <h2 class="h">${ic('list')} Actus</h2>
+    <div class="seg nseg" id="newsSeg" role="group" aria-label="Type d'actu">${[['all', 'Tout'], ['sortie', 'Sorties'], ['produit', 'Produits'], ['cartes', 'Cartes'], ['jeu', 'Jeu']].map(([k, l]) => `<button type="button" data-nf="${k}" aria-pressed="${newsFilter === k}">${l}</button>`).join('')}</div>
+    <label class="frtog"><input type="checkbox" id="newsFr" ${newsFr ? 'checked' : ''}> Seulement les sites en français</label>
+    <div id="newsList" class="nlist"></div>
+    <h2 class="h">${ic('chart')} Marché</h2>
+    <div class="seg" id="mkSeg" role="group" aria-label="Marché">${[['up', 'Ça monte'], ['down', 'Ça baisse'], ['top', 'Les + chères'], ['sets', 'Extensions']].map(([k, l]) => `<button type="button" data-mk="${k}" aria-pressed="${marketTab === k}">${l}</button>`).join('')}</div>
+    <div id="mkList" style="margin-top:10px"></div>
+    <h2 class="h">${ic('binder')} Ton classeur</h2>
+    <div class="panel" id="myNews"><p class="small" style="margin:0"><span class="spin"></span> Calcul…</p></div>
+    <h2 class="h">${ic('coins')} Meilleur booster du moment</h2>
+    <div class="panel" id="bestPack"><p class="small" style="margin:0"><span class="spin"></span> Calcul…</p></div>
+    <p class="small" style="margin:16px 2px 0">Actus et calendrier relevés automatiquement toutes les 6 heures${news?.updated ? ` (dernière nouveauté ${agoTxt(news.updated)})` : ''}, prix chaque matin. Sources : ${esc(sources.concat(['Pokekalos (calendrier)', 'TCGdex', 'Cardmarket', 'TCGplayer']).filter((x, i, a) => a.indexOf(x) === i).join(', '))}. L'appli affiche les titres et renvoie vers les articles d'origine.</p>`;
+  $('#calMore')?.addEventListener('click', () => { calAll = true; viewNews(); });
+  // Articles
+  const drawNews = () => {
+    const list = (news?.items || []).filter(i => (newsFilter === 'all' || i.tag === newsFilter || (newsFilter === 'produit' && i.tag === 'bonplan')) && (!newsFr || i.lang === 'fr'));
+    $('#newsList').innerHTML = list.length ? list.slice(0, newsShow).map(i => `<a class="nrow" href="${esc(i.u)}" target="_blank" rel="noopener">
+        <span class="ntag t-${esc(i.tag)}">${NEWS_TAGS[i.tag] || 'Actu'}</span>
+        <span class="nt">${esc(i.t)}</span>
+        <span class="nm">${esc(srcName(i.src))} · ${agoTxt(i.d)}${i.lang === 'en' ? ' · <b class="en">EN</b>' : ''}${i.price != null ? ' · ' + eur(i.price) : ''}</span></a>`).join('')
+      + (list.length > newsShow ? `<button type="button" class="sm" id="newsMore" style="width:100%">Plus d'actus (${list.length - newsShow})</button>` : '')
+      : `<p class="empty">${news ? 'Rien dans cette catégorie pour le moment.' : 'L\'actu n\'est pas encore disponible : le robot la relève toutes les 6 heures.'}</p>`;
+    $('#newsMore')?.addEventListener('click', () => { newsShow += 12; drawNews(); });
+  };
+  view.querySelectorAll('[data-nf]').forEach(b => b.addEventListener('click', () => { newsFilter = b.dataset.nf; newsShow = 12; view.querySelectorAll('[data-nf]').forEach(x => x.setAttribute('aria-pressed', x === b)); drawNews(); }));
+  $('#newsFr').addEventListener('change', e => { newsFr = e.target.checked; newsShow = 12; drawNews(); });
+  drawNews();
+  // Marché
+  const drawMarket = () => {
+    const el = $('#mkList');
+    if (!market) { el.innerHTML = '<p class="empty">Les données du marché arrivent avec le prochain relevé des prix (chaque matin).</p>'; return; }
+    const cardRow = c => `<button type="button" class="mrow" data-card="${esc(c.id)}"><span class="mtx"><span class="mn">${esc(c.name)}</span><span class="ms">${esc(c.setName)}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span></span><span class="mv"><b>${eur(c.v)}</b>${c.p != null ? chgHtml(c.p) : ''}</span></button>`;
+    const note = { up: 'Prix moyen des ventes Cardmarket des 7 derniers jours comparé aux 30 derniers jours (cartes à 3 € et plus).', down: 'Prix moyen des ventes Cardmarket des 7 derniers jours comparé aux 30 derniers jours (cartes à 3 € et plus). Les extensions qui viennent de sortir baissent souvent beaucoup.', top: 'Cartes les plus chères des extensions suivies par le robot.', sets: 'Évolution de la valeur des cartes de chaque extension (7 derniers jours contre 30 derniers jours).' }[marketTab];
+    const list = marketTab === 'sets'
+      ? (market.sets || []).slice().sort((a, b) => Math.abs(b.p) - Math.abs(a.p)).slice(0, 12).map(s => `<a class="mrow" href="#set-${encodeURIComponent(s.id)}"><span class="mtx"><span class="mn">${esc(s.name)}</span><span class="ms">Set complet ≈ ${eur(s.v)}</span></span><span class="mv">${chgHtml(s.p)}</span></a>`)
+      : (market[marketTab] || []).slice(0, 12).map(cardRow);
+    el.innerHTML = list.length ? `<div class="list mk">${list.join('')}</div><p class="small" style="margin:8px 2px 0">${note} Relevé du ${esc(new Date(market.updated + 'T12:00:00').toLocaleDateString('fr-FR'))}.</p>` : '<p class="empty">Rien de notable aujourd\'hui.</p>';
+  };
+  view.querySelectorAll('[data-mk]').forEach(b => b.addEventListener('click', () => { marketTab = b.dataset.mk; view.querySelectorAll('[data-mk]').forEach(x => x.setAttribute('aria-pressed', x === b)); drawMarket(); }));
+  drawMarket();
+  // Ton classeur : évolution de la valeur et cartes qui bougent
+  (async () => {
+    const el = $('#myNews'); if (!el) return;
+    const entries = Object.values(S.coll);
+    if (!entries.length) { el.innerHTML = '<p style="margin:0">Ajoute des cartes à ton classeur pour suivre ici leur évolution de prix.</p>'; return; }
+    const { v } = collValue();
+    const old = [...(S.totals || [])].reverse().find(([d]) => d <= daysAgo(7));
+    const moves = [];
+    for (const setId of [...new Set(entries.map(e => e.setId).filter(Boolean))]) {
+      const st = await loadSetStats(setId).catch(() => null);
+      if (!st?.cards) continue;
+      const rows = new Map(st.cards.map(r => [r[0], r]));
+      for (const e of entries.filter(x => x.setId === setId)) {
+        const cm = rows.get(e.id)?.[3] || [];
+        const [c7, c30] = e.variant === 'reverse' ? [cm[5], cm[6]] : [cm[0], cm[1]];
+        if (c7 >= 0.5 && c30 >= 0.5) moves.push({ id: e.id, variant: e.variant, name: e.name, setName: e.setName, v: c7, p: (c7 / c30 - 1) * 100, gain: (c7 - c30) * e.qty });
+      }
+    }
+    const ups = moves.filter(m => m.p >= 5).sort((a, b) => b.gain - a.gain).slice(0, 3), downs = moves.filter(m => m.p <= -5).sort((a, b) => a.gain - b.gain).slice(0, 3);
+    const row = m => `<button type="button" class="mrow" data-card="${esc(m.id)}" data-variant="${esc(m.variant)}"><span class="mtx"><span class="mn">${esc(m.name)}</span><span class="ms">${esc(m.setName || '')}${m.variant !== 'normal' ? ' · ' + esc(VAR_LBL[m.variant] || m.variant) : ''}</span></span><span class="mv"><b>${eur(m.v)}</b>${chgHtml(m.p)}</span></button>`;
+    const month = moves.reduce((a, m) => a + m.gain, 0);
+    if (!$('#myNews')) return;
+    el.innerHTML = `<div class="kpis"><div><span>Valeur du classeur</span><b>${eur(v)}</b></div><div><span>Sur 7 jours</span><b>${old ? chgHtml(pct(v, old[1])) || '=' : '–'}</b></div></div>
+      ${moves.length ? `<p class="small" style="margin:10px 0 0">Tendance du mois sur tes cartes : <b class="chg ${month >= 0 ? 'up' : 'down'}">${month >= 0 ? '+' : ''}${eur(month)}</b> (prix moyen 7 jours contre 30 jours).</p>` : ''}
+      ${ups.length ? `<h3 class="h3">Tes cartes qui montent</h3><div class="list mk">${ups.map(row).join('')}</div>` : ''}
+      ${downs.length ? `<h3 class="h3">Tes cartes qui baissent</h3><div class="list mk">${downs.map(row).join('')}</div>` : ''}
+      ${!ups.length && !downs.length ? '<p class="small" style="margin:10px 0 0">Aucune de tes cartes ne bouge de plus de 5 % ce mois-ci.</p>' : ''}`;
+  })();
+  // Meilleur booster du moment (classement de l'onglet Extensions)
+  (async () => {
+    const idx = await getHistIndex().catch(() => null);
+    const q = [...(idx?.sets || [])], res = [];
+    await Promise.all(Array.from({ length: 4 }, async () => { while (q.length) { const sm = await setSummary(q.shift()).catch(() => null); if (sm?.ratio != null) res.push(sm); } }));
+    res.sort((a, b) => b.ratio - a.ratio);
+    const el = $('#bestPack'); if (!el) return;
+    el.innerHTML = res.length ? `<div class="list mk">${res.slice(0, 3).map((r, i) => `<a class="mrow" href="#set-${encodeURIComponent(r.id)}"><span class="mtx"><span class="mn">${i + 1}. ${esc(r.name)}</span><span class="ms">≈ ${eur(r.ev)} de cartes par booster à ${eur(r.price)}${SET_RATES[r.id]?.special ? ' · set spécial (coffrets)' : ''}</span></span><span class="mv"><b class="rq ${rqCls(Math.round(r.ratio * 100))}">${Math.round(r.ratio * 100)} %</b></span></a>`).join('')}</div>
+      <button type="button" class="sm" id="toRank" style="width:100%;margin-top:10px">Voir le classement complet</button>` : '<p class="small" style="margin:0">Pas encore de données de prix.</p>';
+    $('#toRank')?.addEventListener('click', () => { setMode = 'rank'; location.hash = '#extensions'; });
+  })();
 }
 
 // --- Réglages ---

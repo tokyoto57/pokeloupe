@@ -44,6 +44,7 @@ console.log(`${tracked.length} extensions suivies sur ${sets.length}.`);
 
 // 2) Prix de chaque carte
 let priced = 0, cards = 0;
+const allRows = []; // pour l'onglet Actu (marché)
 for (const set of tracked) {
   const ids = (set.cards || []).map(c => c.id);
   if (!ids.length) continue;
@@ -63,6 +64,7 @@ for (const set of tracked) {
       [tpp('normal'), tpp('holofoil'), tpp('reverse-holofoil') || tpp('reverseHolofoil')]];
     return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row];
   });
+  for (const r of res) allRows.push({ set: set.id, setName: set.name, row: r[4] });
   // Valeurs de toutes les cartes de l'extension (écrasées à chaque relevé)
   await fs.mkdir(path.join('history', set.id), { recursive: true });
   await fs.writeFile(path.join('history', set.id, 'stats.json'), JSON.stringify({
@@ -102,5 +104,59 @@ index.sets = [...have].filter(id => !/^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id)).sor
 index.updated = today;
 index.start ||= today;
 await fs.writeFile('history/index.json', JSON.stringify(index, null, 1));
+// 4) Données de l'onglet Actu : sorties récentes, nouveautés de la base de cartes, marché (hausses, baisses, cartes les plus chères)
+try {
+  const isPocketId = id => /^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id);
+  const dayStr = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  let fx = 0.92;
+  try { const r = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR'); if (r.ok) fx = (await r.json())?.rates?.EUR || fx; } catch {}
+  // Nouveautés de la base : extensions apparues et cartes ajoutées depuis le dernier relevé
+  const nowSets = {};
+  for (const d of details) if (d && d.serie?.id !== 'tcgp' && !isPocketId(d.id)) nowSets[d.id] = { n: (d.cards || []).length, name: d.name };
+  let known = null, base = [];
+  try { known = JSON.parse(await fs.readFile('history/known-sets.json', 'utf8')); } catch {}
+  try { base = JSON.parse(await fs.readFile('history/market.json', 'utf8')).base || []; } catch {}
+  if (known?.sets) for (const [id, s] of Object.entries(nowSets)) {
+    const k = known.sets[id];
+    if (!k) base.push({ d: today, type: 'set', id, name: s.name, n: s.n });
+    else if (s.n > k.n) base.push({ d: today, type: 'cards', id, name: s.name, n: s.n - k.n, total: s.n });
+  }
+  base = base.filter(e => e.d >= dayStr(60)).slice(-60);
+  await fs.writeFile('history/known-sets.json', JSON.stringify({ updated: today, sets: Object.fromEntries(Object.entries(nowSets).map(([id, s]) => [id, { n: s.n }])) }));
+  // Sorties des 75 derniers jours (et à venir si la base les connaît déjà)
+  const releases = details.filter(d => d && d.serie?.id !== 'tcgp' && !isPocketId(d.id) && d.releaseDate && d.releaseDate >= dayStr(75))
+    .map(d => ({ id: d.id, name: d.name, date: d.releaseDate, n: (d.cards || []).length, official: d.cardCount?.official || 0, logo: d.logo || '' }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  // Valeur d'une carte : même règle que l'appli (moyenne Cardmarket 7 j, ou TCGplayer converti si la base relie la mauvaise version)
+  const val = row => {
+    const cm = row[3] || [], tp = row[4] || [];
+    const c7 = cm[0] || null, c30 = cm[1] || null, c1 = cm[2] || null, tr = cm[3] || null;
+    const usd = tp[0] || tp[1] || null, tpE = usd ? Math.round(usd * fx * 100) / 100 : null;
+    const cmv = c7 ?? c30 ?? c1 ?? tr;
+    const bad = tpE != null && cmv != null && ((tpE >= 2 && tpE > cmv * 5) || (cmv >= 2 && cmv > tpE * 5));
+    return { v: bad || cmv == null ? tpE : cmv, c7, c30, bad };
+  };
+  const card = (x, extra) => ({ id: x.row[0], name: x.row[1], rarity: x.row[2] || '', set: x.set, setName: x.setName, ...extra });
+  const rows = allRows.map(x => ({ x, ...val(x.row) })).filter(r => r.v != null);
+  const top = rows.slice().sort((a, b) => b.v - a.v).slice(0, 15).map(r => card(r.x, { v: r.v }));
+  // Hausses et baisses : prix moyen des 7 derniers jours comparé à celui des 30 derniers jours (cartes à 3 € et plus)
+  const mv = rows.filter(r => !r.bad && r.c7 >= 3 && r.c30 >= 1).map(r => ({ ...r, p: Math.round((r.c7 / r.c30 - 1) * 1000) / 10 }));
+  const up = mv.filter(r => r.p >= 10).sort((a, b) => b.p - a.p).slice(0, 15).map(r => card(r.x, { v: r.v, v30: r.c30, p: r.p }));
+  const down = mv.filter(r => r.p <= -10).sort((a, b) => a.p - b.p).slice(0, 15).map(r => card(r.x, { v: r.v, v30: r.c30, p: r.p }));
+  // Extensions qui prennent ou perdent de la valeur
+  const bySet = new Map();
+  for (const r of rows) {
+    const g = bySet.get(r.x.set) || { id: r.x.set, name: r.x.setName, v: 0, s7: 0, s30: 0, n: 0 };
+    g.v += r.v;
+    if (!r.bad && r.c7 && r.c30) { g.s7 += r.c7; g.s30 += r.c30; g.n++; }
+    bySet.set(r.x.set, g);
+  }
+  const sets = [...bySet.values()].filter(g => g.v >= 50 && g.n >= 20 && g.s30 > 0)
+    .map(g => ({ id: g.id, name: g.name, v: Math.round(g.v), p: Math.round((g.s7 / g.s30 - 1) * 1000) / 10 }))
+    .sort((a, b) => b.p - a.p);
+  await fs.writeFile('history/market.json', JSON.stringify({ format: 'pokeloupe-market', v: 1, updated: today, fx: Math.round(fx * 10000) / 10000, releases, base, top, up, down, sets }));
+  console.log(`Actu : ${releases.length} sorties récentes, ${base.length} nouveautés de la base, ${up.length} hausses, ${down.length} baisses.`);
+} catch (e) { console.error('Données de l\'onglet Actu non calculées :', e.message); }
+
 console.log(`OK : ${priced}/${cards} cartes avec un prix, ${calls} appels, ${fails} échecs.`);
 if (cards > 0 && priced === 0) { console.error('Aucun prix récupéré : TCGdex en panne ?'); process.exit(1); }
