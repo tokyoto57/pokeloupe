@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.8.1';
+const APP_VERSION = '3.8.2';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1889,7 +1889,6 @@ function dealInfo(t) {
   else if (/mini (boite|tin)/.test(n)) { packs = 2; kind = 'Mini-boîte'; usual = 14.99; }
   else if (/\bbooster\b/.test(n) && !/boosters/.test(n)) { packs = 1; kind = 'Booster'; usual = 5.99; }
   if (!packs && nb) packs = +nb[1];
-  if (packs && !usual && /display/i.test(kind)) usual = Math.round(packs * 5.99 * 100) / 100; // prix boutique d'un booster × nombre de boosters
   return { packs, kind, usual };
 }
 // Extension d'un produit, d'après son nom (« Règne Delta », « ME06 », « 151 »…)
@@ -1961,7 +1960,7 @@ async function viewNews() {
     <div class="panel" id="myNews"><p class="small" style="margin:0"><span class="spin"></span> Calcul…</p></div>
     <h2 class="h">${ic('coins')} Meilleur booster du moment</h2>
     <div class="panel" id="bestPack"><p class="small" style="margin:0"><span class="spin"></span> Calcul…</p></div>
-    <p class="small" style="margin:16px 2px 0">Actus, calendrier et bons plans relevés automatiquement toutes les 6 heures${news?.updated ? ` (dernière nouveauté ${agoTxt(news.updated)})` : ''}, prix chaque matin. Sources : ${esc(sources.concat(['Pokekalos (calendrier)', 'TCGdex', 'Cardmarket']).filter((x, i, a) => a.indexOf(x) === i).join(', '))}. L'appli affiche les titres et renvoie vers les articles d'origine.</p>`;
+    <p class="small" style="margin:16px 2px 0">Actus, calendrier et bons plans relevés automatiquement toutes les 6 heures${news?.updated ? ` (dernière nouveauté ${agoTxt(news.updated)})` : ''}, prix chaque matin. Sources : ${esc(sources.concat(['Pokekalos (calendrier)', 'TCGdex', 'Cardmarket', 'TCGplayer']).filter((x, i, a) => a.indexOf(x) === i).join(', '))}. L'appli affiche les titres et renvoie vers les articles d'origine.</p>`;
   $('#calMore')?.addEventListener('click', () => { calAll = true; viewNews(); });
   // Bons plans des 14 derniers jours, avec ce que PokéLoupe en pense (prix habituel, valeur moyenne des cartes)
   (async () => {
@@ -1975,9 +1974,9 @@ async function viewNews() {
       const val = sm?.ev != null && info.packs ? sm.ev * info.packs : null;
       const disc = x.price != null && info.usual ? Math.round((1 - x.price / info.usual) * 100) : null;
       const hints = [];
-      if (x.price != null && info.packs > 1) hints.push(`soit ${eur(x.price / info.packs)} le booster`);
-      if (disc != null && disc >= 3) hints.push(`<b class="chg up">−${disc} %</b> vs prix habituel (${eur(info.usual)})`);
-      else if (disc != null && disc <= -3) hints.push(`plus cher que le prix habituel (${eur(info.usual)})`);
+      if (x.price != null && info.packs > 1) hints.push(`soit ${eur(x.price / info.packs)} le booster${info.usual ? '' : ` (${eur(5.99)} à l'unité en boutique)`}`);
+      if (disc != null && disc >= 3) hints.push(`<b class="chg up">−${disc} %</b> vs prix boutique (${eur(info.usual)})`);
+      else if (disc != null && disc <= -3) hints.push(`plus cher que le prix boutique (${eur(info.usual)})`);
       if (val != null && x.price) hints.push(`≈ ${eur(val)} de cartes en moyenne (${Math.round(val / x.price * 100)} %)`);
       const hot = (disc != null && disc >= 15) || (val != null && x.price && val / x.price >= 0.7);
       return `<a class="nrow deal" href="${esc(x.u)}" target="_blank" rel="noopener">
@@ -1986,7 +1985,7 @@ async function viewNews() {
         <span class="nm">${x.merchant ? esc(x.merchant) + ' · ' : ''}Dealabs · ${agoTxt(x.d)}${hints.length ? '<br>' + hints.join(' · ') : ''}</span></a>`;
     }));
     if (!$('#dealsBox')) return;
-    box.innerHTML = `<div class="nlist">${rows.join('')}</div>${deals.length > shown.length ? `<button type="button" class="sm" id="dealsMore" style="width:100%;margin-top:8px">Voir les ${deals.length} bons plans</button>` : ''}<p class="small" style="margin:8px 2px 0">Bons plans de la communauté Dealabs, en français. Vérifie sur le lien que l'offre est toujours valable : elles partent vite. « À saisir » = au moins 15 % sous le prix habituel, ou des cartes qui valent en moyenne 70 % du prix ou plus.</p>`;
+    box.innerHTML = `<div class="nlist">${rows.join('')}</div>${deals.length > shown.length ? `<button type="button" class="sm" id="dealsMore" style="width:100%;margin-top:8px">Voir les ${deals.length} bons plans</button>` : ''}<p class="small" style="margin:8px 2px 0">Bons plans de la communauté Dealabs, en français. Vérifie sur le lien que l'offre est toujours valable : elles partent vite. Prix boutique = prix conseillé des derniers produits sortis (Pokekalos). « À saisir » = au moins 15 % sous ce prix, ou des cartes qui valent en moyenne 70 % du prix ou plus.</p>`;
     $('#dealsMore')?.addEventListener('click', () => { dealsAll = true; viewNews(); });
   })();
   // Articles

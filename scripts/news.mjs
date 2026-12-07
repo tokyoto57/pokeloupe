@@ -243,7 +243,7 @@ async function pokekalosCalendar() {
 }
 
 // ---- Bons plans : flux RSS publics de Dealabs (groupe Pokémon), produits du JCC en français ----
-const DEAL_FEEDS = ['https://www.dealabs.com/rss/groupe/pokemon', 'https://www.dealabs.com/rss/groupe/cartes-pokemon', 'https://www.dealabs.com/rss/groupe/cartes-a-collectionner', 'https://www.dealabs.com/rss/groupe/jeux-de-cartes-a-collectionner', 'https://www.dealabs.com/rss/search?q=pok%C3%A9mon'];
+const DEAL_FEEDS = ['https://www.dealabs.com/rss/groupe/pokemon']; // les autres groupes testés (cartes-pokemon, cartes-a-collectionner…) n'existent pas (404)
 const DEAL_PRODUCT = /booster|display|coffret|\betb\b|dresseur d.?[ée]lite|tripack|bundle|pok[ée]box|collection|mini-?bo[iî]te|mini-?tin|\btin\b|\bjcc\b|cartes? pok[ée]mon|portfolio|classeur/i;
 const DEAL_NO = /peluche|figurine(?!.*booster)|\bswitch\b|jeu vid[ée]o|nintendo|lego|t-?shirt|\bmug\b|pyjama|sweat|chaussettes?|sac [àa] dos|montre|veilleuse|puzzle|\bpocket\b/i;
 const toNum = v => { const x = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(x) ? Math.round(x * 100) / 100 : null; };
