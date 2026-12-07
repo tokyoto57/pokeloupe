@@ -407,3 +407,6 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .mn{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms{font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mv{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}
+.ntag.t-hot{background:var(--red);color:#fff}
+.nrow.deal .cp{margin-left:4px}
+.nrow.deal .nm{line-height:1.5}

@@ -107,7 +107,7 @@ const SOURCES = [
   { id: 'lorenzone', name: 'LorenZone', lang: 'fr', kind: 'multi', feeds: ['https://lorenzone.fr/blogs/news.atom'] },
   { id: 'gamewave', name: 'Gamewave', lang: 'fr', kind: 'multi', feeds: [], list: { url: 'https://gamewave.fr/pokemon-tcg/', rx: /gamewave\.fr\/pokemon-tcg\/[a-z0-9-]{12,}\/?$/i } },
   { id: 'dexerto', name: 'Dexerto', lang: 'fr', kind: 'multi', feeds: ['https://www.dexerto.fr/feed/'], list: { url: 'https://www.dexerto.fr/pokemon/', rx: /dexerto\.fr\/pokemon\/[a-z0-9-]+-\d+\/?$/i } },
-  { id: 'pokecardex', name: 'Pokécardex', lang: 'fr', kind: 'tcg', need: /^\s*\[(FR|JP|EN|US|CN|KR)\]|extension|coffret|booster|display|\betb\b|sortie|r[ée]v[ée]l|d[ée]voil|secret|illustration|pr[ée]commande/i, feeds: ['https://www.pokecardex.com/forums/app.php/feed/news', 'https://www.pokecardex.com/forums/feed.php?mode=news'] },
+  { id: 'pokecardex', name: 'Pokécardex', lang: 'fr', kind: 'tcg', need: /^\s*\[(FR|JP|EN|US|CN|KR)\]|extension|coffret|booster|display|\betb\b|sortie|r[ée]v[ée]l|d[ée]voil|secret rare|illustration (sp[ée]ciale )?rare|pr[ée]commande/i, feeds: ['https://www.pokecardex.com/forums/app.php/feed/news', 'https://www.pokecardex.com/forums/feed.php?mode=news'] },
 ];
 
 async function fromSource(src) {
@@ -147,7 +147,7 @@ async function fromSource(src) {
       else log(`[${src.id}] liens vus : ` + [...new Set([...r.txt.matchAll(/href=["']([^"'#]+)["']/gi)].map(m => absUrl(m[1], r.url)))].filter(u => u.includes(new URL(src.list.url).hostname)).slice(0, 40).join(' '));
     }
     // Date (et vrai titre) de chaque article, lus dans sa page
-    const q = items.slice(0, 25).filter(i => !prevDates.has(i.u));
+    const q = items.slice(0, 25).filter(i => !prevDates.has(i.u) || i.t.length > 100); // titre trop long = extrait de l'article mêlé au titre
     await Promise.all(Array.from({ length: 4 }, async () => {
       while (q.length) {
         const it = q.shift();
@@ -176,7 +176,7 @@ function tagFor(t, src) {
   if (src.kind === 'deals') return 'bonplan';
   if (/pr[ée]-?commande|pre-?order|coffret|\betb\b|elite trainer|dresseur d.[ée]lite|\bbundle|\bdisplay|pok[ée]box|tripack|blister|premium collection|collection box|\btins?\b|booster box|calendrier de l.avent|advent calendar|\bcollection\b|merch(andise)?\b|\bbinders?\b|classeur|sleeves|prot[eè]ge-cartes|playmat|product lineup|produits\b|mini-?bo[iî]tes?/i.test(t)) return 'produit';
   if (/officiellement|officially revealed|annonc[ée]e?s?|announc|arrive|d[ée]barque|sortie|sortira|release|launch|\bdate\b|est officielle|set starring/i.test(t)) return 'sortie';
-  if (/r[ée]v[ée]l[ée]e?s?|d[ée]voil[ée]e?s?|reveal|nouvelles cartes|new cards|spoil|premi[eè]res cartes|card list|liste des cartes|toutes les cartes|secret rares?|illustration rare/i.test(t)) return 'cartes';
+  if (/r[ée]v[ée]l[ée]e?s?|d[ée]voil[ée]e?s?|reveal|nouvelles cartes|new cards|spoil|premi[eè]res cartes|card list|liste des cartes|toutes les cartes|secret rares?|illustration rare|visuels|\bhits\b/i.test(t)) return 'cartes';
   if (/championnat|tournoi|r[ée]gionaux|internationaux|\bworlds\b|championship|\bdecks?\b|m[ée]ta\b|\bk\.?o\.?\b|combo|strat[ée]gie|compete/i.test(t)) return 'jeu';
   if (/extension|expansion|\bset\b/i.test(t)) return 'sortie';
   return 'actu';
@@ -243,11 +243,12 @@ async function pokekalosCalendar() {
 }
 
 // ---- Bons plans : flux RSS publics de Dealabs (groupe Pokémon), produits du JCC en français ----
-const DEAL_FEEDS = ['https://www.dealabs.com/rss/groupe/pokemon', 'https://www.dealabs.com/rss/groupe/cartes-pokemon'];
+const DEAL_FEEDS = ['https://www.dealabs.com/rss/groupe/pokemon', 'https://www.dealabs.com/rss/groupe/cartes-pokemon', 'https://www.dealabs.com/rss/groupe/cartes-a-collectionner', 'https://www.dealabs.com/rss/groupe/jeux-de-cartes-a-collectionner', 'https://www.dealabs.com/rss/search?q=pok%C3%A9mon'];
 const DEAL_PRODUCT = /booster|display|coffret|\betb\b|dresseur d.?[ée]lite|tripack|bundle|pok[ée]box|collection|mini-?bo[iî]te|mini-?tin|\btin\b|\bjcc\b|cartes? pok[ée]mon|portfolio|classeur/i;
 const DEAL_NO = /peluche|figurine(?!.*booster)|\bswitch\b|jeu vid[ée]o|nintendo|lego|t-?shirt|\bmug\b|pyjama|sweat|chaussettes?|sac [àa] dos|montre|veilleuse|puzzle|\bpocket\b/i;
 const toNum = v => { const x = parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(x) ? Math.round(x * 100) / 100 : null; };
 async function dealabsDeals() {
+  const all = new Map(); let ok = false;
   for (const f of DEAL_FEEDS) {
     const r = await fetchText(f);
     log(`[bons plans] ${f} → ${r.status || r.err}`);
@@ -257,7 +258,7 @@ async function dealabsDeals() {
       const t = clean(tagOf(b, 'title')), u = absUrl(clean(tagOf(b, 'link')), r.url), desc = clean(tagOf(b, 'description')).slice(0, 600);
       if (!t || !u) continue;
       const why = !POKE.test(t + ' ' + desc) ? 'pas Pokémon' : !DEAL_PRODUCT.test(t) ? 'pas un produit JCC' : DEAL_NO.test(t) ? 'autre produit' : (FOREIGN.test(t) && !/fran[çc]ais/i.test(t)) ? 'pas en français' : '';
-      log(`[bons plans] ${why ? '✗ ' + why : '✓'} : ${t.slice(0, 110)}${/pepper:merchant/i.test(b) ? '' : ' (sans balise marchand)'}`);
+      if (!why || why === 'pas en français') log(`[bons plans] ${why ? '✗ ' + why : '✓'} : ${t.slice(0, 110)}`);
       if (why) continue;
       // Les flux Pepper donnent le marchand et le prix dans une balise dédiée
       const pm = b.match(/<pepper:merchant\b([^>]*)\/?>/i)?.[1] || '';
@@ -266,10 +267,11 @@ async function dealabsDeals() {
       const pd = Date.parse(clean(tagOf(b, 'pubDate')));
       out.push({ t, u, d: Number.isFinite(pd) ? new Date(pd).toISOString() : now.toISOString(), src: 'dealabs', price, merchant });
     }
-    log(`[bons plans] ${out.length} bons plans Pokémon retenus`);
-    return { ok: true, deals: out };
+    ok = true;
+    for (const x of out) if (!all.has(x.u)) all.set(x.u, x);
   }
-  return { ok: false, deals: [] };
+  log(`[bons plans] ${all.size} bons plans Pokémon retenus`);
+  return { ok, deals: [...all.values()] };
 }
 
 // ---- Programme principal ----
