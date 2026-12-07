@@ -1890,7 +1890,7 @@ async function viewNews() {
     return `<div class="calday">
       <div class="cdate"><b>${d.getDate()}</b><span>${d.toLocaleDateString('fr-FR', { month: 'short' })}</span>${date.slice(0, 4) !== today().slice(0, 4) ? `<small>${date.slice(0, 4)}</small>` : ''}</div>
       <div class="cbody">
-        <div class="cwhen">${d.toLocaleDateString('fr-FR', { weekday: 'long' })} · ${untilTxt(date)}${sfx ? ` · <b>${esc(sfx)}</b>` : ''}</div>
+        <div class="cwhen">${(w => w[0].toUpperCase() + w.slice(1))(d.toLocaleDateString('fr-FR', { weekday: 'long' }))} · ${untilTxt(date)}${sfx ? ` · <b>${esc(sfx)}</b>` : ''}</div>
         ${rows.map(e => `<div class="crow">
           <div class="cline">${e.u ? `<a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(e.name || e.t)}</a>` : `<span>${esc(e.name || e.t)}</span>`}${e.price != null ? `<b class="cp">${eur(e.price)}</b>` : ''}</div>
           <div class="cmeta">${e.type ? `<span class="ctag">${esc(e.type)}</span>` : ''}${e.region ? `<span class="ctag reg">${esc(e.region)}</span>` : ''}${e.auto ? `<span class="small">repéré dans l'actu · ${esc(srcName(e.src))}${e.lang === 'en' ? ' · EN' : ''}</span>` : ''}</div>

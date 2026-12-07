@@ -374,8 +374,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .cdate b{font:800 22px Archivo,system-ui,sans-serif}
 .cdate span{font:700 12px Archivo,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.03em}
 .cdate small{font:600 10px Archivo,system-ui,sans-serif;opacity:.85}
-.cwhen{font:700 12px Archivo,system-ui,sans-serif;color:var(--mute);text-transform:capitalize;margin-bottom:4px}
-.cwhen b{text-transform:none;color:var(--brand)}
+.cwhen{font:700 12px Archivo,system-ui,sans-serif;color:var(--mute);margin-bottom:4px}
+.cwhen b{color:var(--brand)}
 .crow{padding:5px 0}
 .cline{display:flex;gap:10px;align-items:baseline;justify-content:space-between;font-weight:600;line-height:1.3}
 .cline a{color:inherit;text-decoration:none}
