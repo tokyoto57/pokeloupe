@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -414,7 +414,7 @@ async function shrink(file, max, q = 0.9) {
 
 const ID_PROMPT = `Tu identifies une carte du JCC Pokémon (Pokémon TCG) sur une photo prise au téléphone.
 Lis : le nom imprimé ; le numéro de collection en bas (ex. « 025/132 », ou formats spéciaux TG05/TG30, GG12/GG70, SV045/SV094, SWSH050) ; le code ou symbole d'extension imprimé à côté (ex. MEG, ME06, SVI, PAF) ; la langue ; la rareté ; la FINITION : « reverse » si le cadre/fond de la carte brille (reflets arc-en-ciel autour de l'illustration, illustration mate), « holo » si c'est l'illustration elle-même qui brille, « normal » si rien ne brille.
-IMPORTANT : recopie le numéro EXACTEMENT tel qu'il est imprimé sur la photo (en bas à gauche sur les cartes récentes), chiffre par chiffre ; ne le remplace jamais par un numéro que tu connais d'une autre carte du même Pokémon.\nSi le numéro est caché ou illisible, mets number et total à null et déduis l'extension de l'illustration seulement si tu en es sûr.
+IMPORTANT : recopie le numéro EXACTEMENT tel qu'il est imprimé sur la photo (en bas à gauche sur les cartes récentes), chiffre par chiffre ; ne le remplace jamais par un numéro que tu connais d'une autre carte du même Pokémon.\nCarte promo (étoile noire avec « PROMO » à côté du numéro, ex. « MEP 101 ») : mets set_code à « MEP » (ou SVP…), number au numéro seul et total à null.\nSi le numéro est caché ou illisible, mets number et total à null et déduis l'extension de l'illustration seulement si tu en es sûr.
 Réponds UNIQUEMENT avec ce JSON :
 {"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|ja|de|es|it|...", "rarity": "...", "finish": "normal|reverse|holo", "confidence": 0.9}
 Champ illisible = null. N'invente rien.`;
@@ -848,6 +848,15 @@ async function matchCard(ai) {
   const setName = id => sets.find(s => s.id === id)?.name || '';
   let cands = [];
   if (Number.isFinite(n) && /^\d+$/.test(String(ai.number || '').trim())) cands = await findCandidates(n, Number.isFinite(total) ? total : null);
+  // Cartes promo (étoile noire « PROMO », numéro sans total comme « MEP 101 ») : elles sont rangées dans l'extension des promos
+  const promoCode = String(ai.set_code || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (Number.isFinite(n) && (/^(MEP|SVP|SWSHP|SMP)$/.test(promoCode) || /promo/i.test(ai.rarity || '') || !Number.isFinite(total))) {
+    const promoSets = /^(SVP)$/.test(promoCode) ? ['svp'] : /^(SWSHP)$/.test(promoCode) ? ['swshp'] : /^(SMP)$/.test(promoCode) ? ['smp'] : ['mep', 'svp'];
+    for (const sid of promoSets) {
+      const set = await getSet(sid).catch(() => null);
+      for (const c of set?.cards || []) if (parseInt(String(c.localId).replace(/\D/g, ''), 10) === n) cands.push({ ...c, set: { id: set.id, name: set.name, cardCount: set.cardCount } });
+    }
+  }
   // Par le nom si le numéro ne suffit pas (numéro spécial TG/GG, illisible, extension absente)
   if (cands.length !== 1 && names.length) {
     for (const nm of names) {
