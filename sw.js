@@ -1,7 +1,7 @@
 // PokéLoupe service worker
 // - Fichiers de l'appli et historique : réseau d'abord (les mises à jour arrivent tout de suite), cache si hors ligne.
 // - Images des cartes et module OCR : cache d'abord.
-const VERSION = 'pokeloupe-v3.6.1';
+const VERSION = 'pokeloupe-v3.7.0';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png', './data/dex.json'];
 

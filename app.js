@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.6.1';
+const APP_VERSION = '3.7.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -77,6 +77,12 @@ function variantsOf(card) {
   const out = [['normal', 'Normale'], ['reverse', 'Reverse'], ['holo', 'Holo']];
   if (has.has('firstEdition')) out.push(['firstEdition', '1re édition']);
   return out.map(([k, l]) => [k, l, has.has(k)]);
+}
+// Extensions où chaque carte n'existe qu'en une version (déjà brillante) : pas de choix normale / reverse / holo
+const SINGLE_FINISH = /^30th/i;
+function cardVars(card) {
+  if (SINGLE_FINISH.test(card?.set?.id || card?.id || '')) return [['normal', 'Unique (brillante)', true]];
+  return variantsOf(card);
 }
 const FINISH_HELP = 'Normale : aucune brillance · Reverse : cadre et fond brillants, illustration mate · Holo : illustration brillante';
 function finishOf(ai) {
@@ -964,7 +970,11 @@ async function openCard(id, opts = {}) {
   if (!card) { body.innerHTML = '<p class="empty">Carte introuvable ou hors ligne.</p>'; return; }
   const dexNums = await prepareDexFor(card).catch(() => []);
   let shiny = false;
-  const vars = variantsOf(card);
+  const vars = cardVars(card);
+  // Une seule version connue (et aucune autre possédée) : pas de sélecteur
+  const knownVars = vars.filter(([, , k]) => k);
+  const singleVar = knownVars.length === 1 && !vars.some(([v, , k]) => !k && S.coll[ownedKey(card.id, v)]);
+  setSheetNav(opts.list, id);
   const ownedVar = vars.find(([v]) => S.coll[ownedKey(card.id, v)]);
   const detected = vars.find(([v]) => v === opts.variant);
   let variant = detected ? detected[0] : ownedVar ? ownedVar[0] : (vars.find(([, , k]) => k) || vars[0])[0];
@@ -983,9 +993,9 @@ async function openCard(id, opts = {}) {
           <h3 id="sheetTitle">${dexNums[0] && spriteSrc('pkm.sprite', dexNums[0]) ? `<img class="pk tsprite" src="${esc(spriteSrc('pkm.sprite', dexNums[0]))}" alt=""><span class="pkfb" hidden></span>` : ''}${esc(card.name)}</h3>
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
           <div class="small" style="margin-top:4px">${card.rarity ? `<span class="rar">${ic('star')} ${esc(card.rarity)}</span>` : ''}${card.illustrator ? ' ill. ' + esc(card.illustrator) : ''}</div>
-          <div class="small" style="margin-top:10px">Version${detected && opts.variant !== 'normal' ? ' <b class="detv">détectée sur la photo</b>' : ''}</div>
+          ${singleVar ? `<div class="small" style="margin-top:10px">Version unique${SINGLE_FINISH.test(card.set?.id || '') ? ' : toutes les cartes de cette extension sont brillantes' : ''}</div>` : `<div class="small" style="margin-top:10px">Version${detected && opts.variant !== 'normal' ? ' <b class="detv">détectée sur la photo</b>' : ''}</div>
           <div class="vseg" role="group" aria-label="Version de la carte">${vars.map(([v, l, known]) => { const q = S.coll[ownedKey(card.id, v)]?.qty || 0; return `<button type="button" data-v="${v}" aria-pressed="${v === variant}" class="${known ? '' : 'unk'}" title="${known ? '' : 'Version non répertoriée dans la base pour cette carte'}">${l}${q ? ` <span class="cnt">×${q}</span>` : ''}</button>`; }).join('')}</div>
-          <div class="small vhelp">${FINISH_HELP}</div>
+          <div class="small vhelp">${FINISH_HELP}</div>`}
           <div class="hero" style="margin-top:10px"><span class="small">${p.source?.startsWith('tp') ? 'Prix du marché (TCGplayer, États-Unis, converti en €)' : 'Prix du marché (moyenne des ventes Cardmarket sur 7 j)'}</span><span class="v">${eur(p.value)}</span>${p.source === 'cm' ? chgHtml(pct(p.avg1 ?? p.trend, p.avg30)) + '<span class="small">sur 30 jours</span>' : ''}<span id="dayChg" class="small"></span></div>
         </div>
       </div>
@@ -1002,14 +1012,14 @@ async function openCard(id, opts = {}) {
       ${pokedexHtml(dexNums, shiny)}
       <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
-      <h2 class="h">${ic('binder')} Dans mon classeur · ${esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</h2>
+      <h2 class="h">${ic('binder')} Dans mon classeur${singleVar ? '' : ' · ' + esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</h2>
       <div class="panel">
         <div class="row">
           <div class="qty"><button id="qm" aria-label="Retirer un exemplaire">−</button><output id="qv">${qty}</output><button id="qp" aria-label="Ajouter un exemplaire">+</button></div>
           <label class="grow small">Prix d'achat unitaire (€)<input type="number" id="buy" inputmode="decimal" min="0" step="0.01" value="${e?.buy ?? ''}" ${qty ? '' : 'disabled'}></label>
         </div>
         ${qty && e?.buy ? `<p style="margin:10px 0 0">Plus-value : ${(() => { const g = ((p.value || 0) - e.buy) * qty; return `<b class="chg ${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${eur(g)}</b>`; })()}</p>` : ''}
-        ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} Ajouter la version ${esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</button>` : ''}
+        ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} ${singleVar ? 'Ajouter au classeur' : 'Ajouter la version ' + esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</button>` : ''}
       </div>
       <div class="links">
         <a class="btn" href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(card.name)}" target="_blank" rel="noopener">Cardmarket ↗</a>
@@ -1028,19 +1038,58 @@ async function openCard(id, opts = {}) {
     $('#shinyBtn')?.addEventListener('click', () => { shiny = !shiny; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
     $('#qm').addEventListener('click', () => setQty(qty - 1));
-    const vlabel = (vars.find(([v]) => v === variant) || [, 'Normale'])[1];
-    $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast(`Ajoutée au classeur (${vlabel})`); });
-    $('#add')?.addEventListener('click', () => { setQty(1); toast(`Ajoutée au classeur (${vlabel})`); });
+    const vlabel = singleVar ? '' : ` (${(vars.find(([v]) => v === variant) || [, 'Normale'])[1]})`;
+    $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast(`Ajoutée au classeur${vlabel}`); });
+    $('#add')?.addEventListener('click', () => { setQty(1); toast(`Ajoutée au classeur${vlabel}`); });
     $('#buy').addEventListener('change', ev => { const b = num(String(ev.target.value).replace(',', '.')); upsert(card, variant, { buy: b }); render(); refreshCurrent(); });
     $('#toSet')?.addEventListener('click', closeSheet);
   };
   render();
 }
 function closeSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; }
+// ---- Passer d'une carte à l'autre dans la fiche (glisser le doigt, flèches, boutons ‹ ›) ----
+let sheetNav = { list: [], i: -1 };
+function setSheetNav(list, id) {
+  if (Array.isArray(list) && list.length) sheetNav.list = list;
+  else if (!sheetNav.list.includes(id)) sheetNav.list = [];
+  sheetNav.i = sheetNav.list.indexOf(id);
+  let nav = $('#sheetNav');
+  if (!nav) { nav = document.createElement('div'); nav.id = 'sheetNav'; nav.className = 'sheetnav'; $('.sheet-bar').prepend(nav); }
+  const n = sheetNav.list.length, i = sheetNav.i;
+  nav.innerHTML = n > 1 && i >= 0 ? `<button type="button" data-nav="-1" aria-label="Carte précédente" ${i ? '' : 'disabled'}>‹</button><span>${i + 1} / ${n}</span><button type="button" data-nav="1" aria-label="Carte suivante" ${i < n - 1 ? '' : 'disabled'}>›</button>` : '';
+  // Précharge les voisines pour que le glissement soit instantané
+  [sheetNav.list[i - 1], sheetNav.list[i + 1]].forEach(x => { if (x) getCard(x).catch(() => {}); });
+}
+function sheetGo(d) {
+  const j = sheetNav.i + d, id = sheetNav.list[j];
+  if (sheetNav.i < 0 || !id) return;
+  const b = $('#sheetBody'); b.classList.remove('slide-l', 'slide-r'); void b.offsetWidth; b.classList.add(d > 0 ? 'slide-l' : 'slide-r');
+  $('#sheet').querySelector('.sheet-in')?.scrollTo?.(0, 0);
+  openCard(id, { list: sheetNav.list });
+}
+$('.sheet-bar').addEventListener('click', e => { const b = e.target.closest('[data-nav]'); if (b) sheetGo(+b.dataset.nav); });
+document.addEventListener('keydown', e => { if ($('#sheet').hidden || /input|textarea/i.test(e.target.tagName)) return; if (e.key === 'ArrowRight') sheetGo(1); else if (e.key === 'ArrowLeft') sheetGo(-1); });
+(() => {
+  let x0 = null, y0 = 0, t0 = 0;
+  const body = $('#sheetBody');
+  body.addEventListener('touchstart', e => { if (e.touches.length !== 1 || e.target.closest('#cchart, input, .vseg')) { x0 = null; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); }, { passive: true });
+  body.addEventListener('touchend', e => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - t0 < 800) sheetGo(dx < 0 ? 1 : -1);
+  }, { passive: true });
+})();
 $('#sheetClose').addEventListener('click', closeSheet);
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
-document.addEventListener('click', e => { const t = e.target.closest('[data-card]'); if (t) { e.preventDefault(); openCard(t.dataset.card, { variant: t.dataset.variant || '' }); } });
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-card]'); if (!t) return;
+  e.preventDefault();
+  // Liste des cartes de la même grille, dans l'ordre affiché : permet de glisser d'une carte à l'autre
+  const box = t.closest('.grid, .binder, .toplist, .list, .dexgrid');
+  const list = box ? [...new Set([...box.querySelectorAll('[data-card]')].map(x => x.dataset.card))] : [];
+  openCard(t.dataset.card, { variant: t.dataset.variant || '', list });
+});
 // Rafraîchit la vue derrière la fiche (classeur / extension) sans perdre le scroll
 function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } }
 
@@ -1668,7 +1717,7 @@ async function setSummary(setId) {
   return { id: setId, name: st.name, total: a.total, ratio: a.ratio ?? null, ev: a.ev ?? null, pWin: a.pWin ?? null, price };
 }
 
-let setFilter = 'all';
+let setFilter = 'all', quickAdd = false, quickVar = 'normal';
 async function viewSet(id) {
   $('#title').textContent = 'Extension';
   view.innerHTML = '<p class="empty"><span class="spin"></span> Chargement…</p>';
@@ -1676,7 +1725,7 @@ async function viewSet(id) {
   try { set = await getSet(id); } catch {}
   if (!set) { view.innerHTML = `<p class="empty">Extension introuvable ou hors ligne.</p><a class="btn" href="#extensions">${ic('back')} Retour</a>`; return; }
   $('#title').textContent = set.name;
-  const own = ownedIds();
+  let own = ownedIds();
   const cards = set.cards || [];
   const off = set.cardCount?.official || cards.length;
   const isMain = c => { const n = parseInt(c.localId, 10); return Number.isFinite(n) && n <= off && /^\d+$/.test(c.localId); };
@@ -1692,25 +1741,83 @@ async function viewSet(id) {
       <div class="sh-row">
         ${ring(p)}${p >= 100 && packUrl('ui.setdone') ? `<img class="pk donebig" src="${esc(packUrl('ui.setdone'))}" alt="Set complété">` : ''}
         <div>
-          <div class="sh-count"><b>${haveMain}</b>/${off}</div>
-          <div>Il te manque <b>${Math.max(0, off - haveMain)}</b> carte${off - haveMain > 1 ? 's' : ''}</div>
-          ${extra.length ? `<div class="small">Secrètes et spéciales : ${haveAll - haveMain}/${extra.length}</div>` : ''}
+          <div class="sh-count"><b id="shHave">${haveMain}</b>/${off}</div>
+          <div>Il te manque <b id="shMiss">${Math.max(0, off - haveMain)}</b> carte${off - haveMain > 1 ? 's' : ''}</div>
+          ${extra.length ? `<div class="small">Secrètes et spéciales : <span id="shExtra">${haveAll - haveMain}</span>/${extra.length}</div>` : ''}
           <div class="small">${esc(set.serie?.name || '')}${set.releaseDate ? ' · sortie le ' + esc(new Date(set.releaseDate).toLocaleDateString('fr-FR')) : ''}</div>
         </div>
       </div>
-      <div class="chips" style="margin-top:12px"><span class="chip">${ic('coins')} Tes cartes : <b>${eur(value)}</b></span></div>
+      <div class="chips" style="margin-top:12px"><span class="chip">${ic('coins')} Tes cartes : <b id="shVal">${eur(value)}</b></span></div>
     </section>
     <div id="setValue"></div>
     <h2 class="h">${ic('grid')} Cartes de l'extension</h2>
     <div class="seg" id="setFilterSeg" role="group" aria-label="Filtre">
       <button data-f="all" aria-pressed="${setFilter === 'all'}">Toutes <span class="cnt">${cards.length}</span></button><button data-f="miss" aria-pressed="${setFilter === 'miss'}">Manquantes <span class="cnt">${cards.length - haveAll}</span></button><button data-f="own" aria-pressed="${setFilter === 'own'}">Possédées <span class="cnt">${haveAll}</span></button>
     </div>
-    <div class="grid" id="sgrid" style="margin-top:12px"></div>
+    ${cards.length ? `<div class="qa-bar">
+      <button type="button" id="qaBtn" class="${quickAdd ? 'main' : ''}" aria-pressed="${quickAdd}">${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}</button>
+      ${SINGLE_FINISH.test(set.id) ? '' : `<div class="seg qa-vars" id="qaVars" role="group" aria-label="Version ajoutée"${quickAdd ? '' : ' hidden'}>${[['normal', 'Normale'], ['reverse', 'Reverse'], ['holo', 'Holo']].map(([v, l]) => `<button type="button" data-qv="${v}" aria-pressed="${quickVar === v}">${l}</button>`).join('')}</div>`}
+      <p class="small qa-help"${quickAdd ? '' : ' hidden'}>Touche une carte pour en ajouter un exemplaire, « − » pour en retirer un, appui long pour ouvrir sa fiche.${SINGLE_FINISH.test(set.id) ? '' : ' Si la version choisie n\'existe pas pour une carte, sa version normale est ajoutée.'}</p>
+    </div>` : ''}
+    <div class="grid${quickAdd ? ' quick' : ''}" id="sgrid" style="margin-top:12px"></div>
     ${!cards.length ? '<p class="empty">La liste des cartes de cette extension n\'est pas encore disponible dans la base TCGdex.</p>' : ''}`;
+  const tile = c => tileHtml(c, { owned: own.get(c.id) || 0, miss: setFilter === 'all' && !own.has(c.id) }).replace('</button>', quickAdd && own.has(c.id) ? `<span class="qminus" data-minus="1" role="button" aria-label="Retirer un exemplaire">−</span></button>` : '</button>');
   const draw = () => {
     const list = cards.filter(c => setFilter === 'all' || (setFilter === 'own') === own.has(c.id));
-    $('#sgrid').innerHTML = list.map(c => tileHtml(c, { owned: own.get(c.id) || 0, miss: setFilter === 'all' && !own.has(c.id) })).join('') || '<p class="empty">Rien ici.</p>';
+    $('#sgrid').innerHTML = list.map(tile).join('') || '<p class="empty">Rien ici.</p>';
   };
+  // Ajout rapide : +1 / −1 au toucher, sans ouvrir la fiche ; la carte reste à sa place pour enchaîner
+  const refreshHead = () => {
+    const hm = main.filter(c => own.has(c.id)).length, ha = cards.filter(c => own.has(c.id)).length;
+    const set1 = (sel, v) => { const el = $(sel); if (el) el.textContent = v; };
+    set1('#shHave', hm); set1('#shMiss', Math.max(0, off - hm)); set1('#shExtra', ha - hm);
+    set1('#shVal', eur(Object.values(S.coll).filter(e => e.setId === set.id).reduce((a, e) => a + (e.value || 0) * e.qty, 0)));
+  };
+  const quick = async (el, delta) => {
+    const cid = el.dataset.card;
+    el.classList.add('busy');
+    let card; try { card = await getCard(cid); } catch {}
+    el.classList.remove('busy');
+    if (!card) { toast('Carte indisponible (hors ligne ?)'); return; }
+    const vars = cardVars(card), known = vars.filter(([, , k]) => k).map(([v]) => v);
+    let v = SINGLE_FINISH.test(set.id) ? 'normal' : known.includes(quickVar) ? quickVar : known.includes('normal') ? 'normal' : (known[0] || 'normal');
+    if (delta < 0) {
+      const mine = Object.values(S.coll).filter(e => e.id === cid);
+      const e = mine.find(e => e.variant === v) || mine[0]; if (!e) return; v = e.variant;
+    }
+    const q = (S.coll[ownedKey(cid, v)]?.qty || 0) + delta;
+    upsert(card, v, { qty: Math.max(0, q) });
+    own = ownedIds();
+    const c = cards.find(x => x.id === cid) || card;
+    const tmp = document.createElement('div'); tmp.innerHTML = tile(c); const nt = tmp.firstElementChild;
+    nt.classList.add(delta > 0 ? 'pop' : 'unpop'); el.replaceWith(nt);
+    refreshHead();
+    const lbl = (vars.find(([x]) => x === v) || [, ''])[1];
+    toast(`${delta > 0 ? '+1' : '−1'} ${card.name}${!SINGLE_FINISH.test(set.id) && known.length > 1 ? ' · ' + lbl : ''}`);
+  };
+  const grid = $('#sgrid');
+  let lpTimer = null, lpFired = false;
+  grid.addEventListener('pointerdown', e => {
+    if (!quickAdd) return; const t = e.target.closest('[data-card]'); if (!t || e.target.closest('[data-minus]')) return;
+    lpFired = false; clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => { lpFired = true; const list = [...grid.querySelectorAll('[data-card]')].map(x => x.dataset.card); openCard(t.dataset.card, { list }); }, 550);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => grid.addEventListener(ev, () => clearTimeout(lpTimer)));
+  grid.addEventListener('contextmenu', e => { if (quickAdd) e.preventDefault(); });
+  grid.addEventListener('click', e => {
+    if (!quickAdd) return;
+    const t = e.target.closest('[data-card]'); if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    if (lpFired) { lpFired = false; return; }
+    quick(t, e.target.closest('[data-minus]') ? -1 : 1);
+  });
+  $('#qaBtn')?.addEventListener('click', () => {
+    quickAdd = !quickAdd;
+    const b = $('#qaBtn'); b.classList.toggle('main', quickAdd); b.setAttribute('aria-pressed', quickAdd); b.innerHTML = `${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}`;
+    if ($('#qaVars')) $('#qaVars').hidden = !quickAdd; view.querySelector('.qa-help').hidden = !quickAdd;
+    grid.classList.toggle('quick', quickAdd); draw();
+  });
+  view.querySelectorAll('[data-qv]').forEach(b => b.addEventListener('click', () => { quickVar = b.dataset.qv; view.querySelectorAll('[data-qv]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
   view.querySelectorAll('#setFilterSeg button').forEach(b => b.addEventListener('click', () => { setFilter = b.dataset.f; view.querySelectorAll('#setFilterSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }));
   draw();
   if (cards.length) renderSetValue($('#setValue'), set);
