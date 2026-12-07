@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.7.1';
+const APP_VERSION = '3.7.2';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -59,8 +59,8 @@ async function api(path, ttlH = 12, force = false) {
 }
 // Les extensions de Pokémon TCG Pocket (jeu mobile : A1, B2, P-A…) n'ont pas de cartes physiques : on les masque
 const isPocket = id => /^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id);
-const getSets = async () => S.sets ||= ((await api('/sets', 72)) || []).filter(s => !isPocket(s.id)).slice().reverse();
-const getSet = id => api('/sets/' + encodeURIComponent(id), 48);
+const getSets = async () => S.sets ||= ((await api('/sets', 12)) || []).filter(s => !isPocket(s.id)).slice().reverse();
+const getSet = id => api('/sets/' + encodeURIComponent(id), 12);
 const getCard = (id, force) => api('/cards/' + encodeURIComponent(id), 12, force);
 const imgOf = (c, q = 'low') => c?.image ? safeImg(c.image + '/' + q + '.webp') : '';
 
