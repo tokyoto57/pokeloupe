@@ -24,6 +24,12 @@ async function fetchText(url, ms = 20000) {
   finally { clearTimeout(timer); }
 }
 
+// Relevé précédent : garde les dates déjà connues et les articles des sites en panne
+let prev = { items: [], calendar: [] };
+try { prev = JSON.parse(await fs.readFile(OUT, 'utf8')); } catch {}
+const prevByUrl = new Map((prev.items || []).map(i => [i.u, i]));
+const prevDates = new Map((prev.items || []).filter(i => i.dk).map(i => [i.u, i.d]));
+
 // ---- Nettoyage du texte (CDATA, entités, balises) ----
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', agrave: 'à', acirc: 'â', ccedil: 'ç', ocirc: 'ô', ucirc: 'û', ugrave: 'ù', icirc: 'î', iuml: 'ï', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', hellip: '…', ndash: '–', mdash: '—', oelig: 'œ', Eacute: 'É', Egrave: 'È', Agrave: 'À', Ccedil: 'Ç', euro: '€', deg: '°', times: '×', eacute2: 'é' };
 const decode = s => String(s || '')
@@ -84,19 +90,28 @@ function parseLinks(html, base, rx) {
   return out;
 }
 
+// Date de publication, titre et résumé d'une page d'article (balises meta, JSON-LD, <time>)
+function pageMeta(html) {
+  const meta = n => (html.match(new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${n}["'][^>]*content=["']([^"']+)["']`, 'i')) || html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name|itemprop)=["']${n}["']`, 'i')) || [])[1];
+  const d = meta('article:published_time') || meta('datePublished') || meta('og:published_time') || meta('date') || meta('DC.date.issued') || (html.match(/"datePublished"\s*:\s*"([^"]+)"/) || [])[1] || (html.match(/<time[^>]+datetime=["']([^"']+)["']/i) || [])[1] || '';
+  return { d: Number.isFinite(Date.parse(d)) ? new Date(Date.parse(d)).toISOString() : '', t: clean(meta('og:title') || ''), desc: clean(meta('og:description') || meta('description') || '') };
+}
+
 // ---- Sources ----
 // tcg : site consacré aux cartes (pas de tri par mots-clés) ; deals : bons plans et précommandes (prix)
 const SOURCES = [
-  { id: 'pokekalos', name: 'Pokekalos', lang: 'fr', tcg: true, home: 'https://www.pokekalos.fr/', feeds: ['https://www.pokekalos.fr/rss.xml', 'https://www.pokekalos.fr/rss', 'https://www.pokekalos.fr/feed'], list: { url: 'https://www.pokekalos.fr/news/jcc-pokemon-1.html', rx: /pokekalos\.fr\/news\/actualites-[^?#]+\.html$/i } },
-  { id: 'pokebip', name: 'Pokébip', lang: 'fr', home: 'https://www.pokebip.com/', feeds: ['https://www.pokebip.com/rss', 'https://www.pokebip.com/rss.xml', 'https://www.pokebip.com/news/rss'], list: { url: 'https://www.pokebip.com/news', rx: /pokebip\.com\/news\/\d+\/[a-z0-9-]+$/i } },
-  { id: 'lorenzone', name: 'LorenZone', lang: 'fr', tcg: true, feeds: ['https://lorenzone.fr/blogs/news.atom'] },
-  { id: 'gamewave', name: 'Gamewave', lang: 'fr', tcg: true, feeds: ['https://gamewave.fr/pokemon-tcg/feed/', 'https://gamewave.fr/feed/'], home: 'https://gamewave.fr/pokemon-tcg/' },
-  { id: 'pokecardex', name: 'Pokécardex', lang: 'fr', tcg: true, home: 'https://www.pokecardex.com/', feeds: ['https://www.pokecardex.com/rss.xml', 'https://www.pokecardex.com/feed'] },
-  { id: 'dexerto', name: 'Dexerto', lang: 'fr', feeds: ['https://www.dexerto.fr/pokemon/feed/'] },
-  { id: 'breakflip', name: 'Breakflip', lang: 'fr', home: 'https://www.breakflip.com/actualites/jeu-476', feeds: [], list: { url: 'https://www.breakflip.com/actualites/jeu-476', rx: /breakflip\.com\/actualites\/\d+\.html$/i } },
-  { id: 'chocobonplan', name: 'ChocoBonPlan', lang: 'fr', deals: true, feeds: ['https://www.chocobonplan.com/bons-plans/cartes-a-jouer/cartes-pokemon/feed/'], list: { url: 'https://www.chocobonplan.com/bons-plans/cartes-a-jouer/cartes-pokemon/', rx: /chocobonplan\.com\/bons-plans\/cartes-a-jouer\/cartes-pokemon\/[a-z0-9-]+\/?$/i } },
-  { id: 'pokebeach', name: 'PokéBeach', lang: 'en', tcg: true, feeds: ['https://www.pokebeach.com/feed'] },
-  { id: 'pokeguardian', name: 'PokeGuardian', lang: 'en', tcg: true, home: 'https://www.pokeguardian.com/', feeds: ['https://www.pokeguardian.com/rss', 'https://www.pokeguardian.com/feed'] }
+  // kind : 'tcg' = site ou rubrique dédiés aux cartes ; 'poke' = site Pokémon (garder ce qui parle de cartes) ;
+  // 'multi' = plusieurs jeux de cartes ou jeux vidéo (garder ce qui parle de Pokémon ET de cartes) ; 'deals' = bons plans (prix)
+  { id: 'pokekalos', name: 'Pokekalos', lang: 'fr', kind: 'poke', feeds: [], list: { url: 'https://www.pokekalos.fr/news/jcc-pokemon-1.html', rx: /pokekalos\.fr\/news\/actualites-[^?#]+\.html$/i } },
+  { id: 'pokebip', name: 'Pokébip', lang: 'fr', kind: 'poke', feeds: [], list: { url: 'https://www.pokebip.com/news', rx: /pokebip\.com\/news\/\d+\/[a-z0-9-]+$/i } },
+  { id: 'lorenzone', name: 'LorenZone', lang: 'fr', kind: 'multi', feeds: ['https://lorenzone.fr/blogs/news.atom'] },
+  { id: 'gamewave', name: 'Gamewave', lang: 'fr', kind: 'multi', feeds: [], list: { url: 'https://gamewave.fr/pokemon-tcg/', rx: /gamewave\.fr\/pokemon-tcg\/[a-z0-9-]{12,}\/?$/i } },
+  { id: 'dexerto', name: 'Dexerto', lang: 'fr', kind: 'multi', feeds: ['https://www.dexerto.fr/feed/'], list: { url: 'https://www.dexerto.fr/pokemon/', rx: /dexerto\.fr\/pokemon\/[a-z0-9-]+-\d+\/?$/i } },
+  { id: 'breakflip', name: 'Breakflip', lang: 'fr', kind: 'multi', feeds: [], list: { url: 'https://www.breakflip.com/actualites/jeu-476', rx: /breakflip\.com\/(actualites\/)?\d+[^?#]*\.html$|breakflip\.com\/pokemon\/actualites\/[^?#]+$/i } },
+  { id: 'pokecardex', name: 'Pokécardex', lang: 'fr', kind: 'tcg', feeds: ['https://www.pokecardex.com/forums/app.php/feed/news', 'https://www.pokecardex.com/forums/feed.php?mode=news'] },
+  { id: 'chocobonplan', name: 'ChocoBonPlan', lang: 'fr', kind: 'deals', feeds: ['https://www.chocobonplan.com/feed/'], list: { url: 'https://www.chocobonplan.com/bons-plans/cartes-a-jouer/cartes-pokemon', rx: /chocobonplan\.com\/bons-plans\/cartes-a-jouer\/cartes-pokemon\/[a-z0-9-]+\/?$/i } },
+  { id: 'pokeguardian', name: 'PokeGuardian', lang: 'en', kind: 'tcg', feeds: [], list: { url: 'https://www.pokeguardian.com/', rx: /pokeguardian\.com\/\d+_[a-z0-9-]+$/i } },
+  { id: 'pokebeach', name: 'PokéBeach', lang: 'en', kind: 'tcg', feeds: ['https://www.pokebeach.com/feed', 'https://www.pokebeach.com/forums/forums/front-page-news.18/index.rss'] }
 ];
 
 async function fromSource(src) {
@@ -119,17 +134,36 @@ async function fromSource(src) {
   if (!items.length && src.list) {
     const r = await fetchText(src.list.url);
     tried.push(`${src.list.url} → ${r.status || r.err}`);
-    if (r.ok) { items = parseLinks(r.txt, r.url, src.list.rx); if (items.length) via = 'page'; }
+    if (r.ok) {
+      items = parseLinks(r.txt, r.url, src.list.rx);
+      if (items.length) via = 'page';
+      else log(`[${src.id}] liens vus : ` + [...new Set([...r.txt.matchAll(/href=["']([^"'#]+)["']/gi)].map(m => absUrl(m[1], r.url)))].filter(u => u.includes(new URL(src.list.url).hostname)).slice(0, 40).join(' '));
+    }
+    // Date (et vrai titre) de chaque article, lus dans sa page
+    const q = items.slice(0, 25).filter(i => !prevDates.has(i.u));
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (q.length) {
+        const it = q.shift();
+        const a = await fetchText(it.u, 15000);
+        if (!a.ok) continue;
+        const m = pageMeta(a.txt);
+        if (m.d) it.d = m.d;
+        if (m.t && m.t.length >= 12) it.t = m.t;
+        if (m.desc) it.desc = m.desc.slice(0, 700);
+      }
+    }));
+    for (const i of items) if (!i.d && prevDates.has(i.u)) i.d = prevDates.get(i.u);
   }
   log(`[${src.id}] ${items.length} articles via ${via || 'rien'} | ${tried.join(' | ')}`);
   return { items, via };
 }
 
 // ---- Tri et classement des articles ----
-const EXCLUDE = /\bpocket\b|pok[eé]mon go\b|\bgo fest|pok[eé]mon unite|pok[eé]mon sleep|pok[eé]mon champions|pok[eé]mon presents|jcc pok[eé]mon live|tcg live|\banime\b|s[ée]rie anim[ée]e|\bfilm\b|\bswitch\b/i;
-const TCG = /\bjcc\b|\btcg\b|\bcartes?\b|\bextensions?\b|\bboosters?\b|\bdisplays?\b|\bcoffrets?\b|\betb\b|\bbundles?\b|pok[eé]box|\btripacks?\b|\bblisters?\b|pr[ée]-?commandes?|pre-?orders?|\bcards?\b|\bexpansions?\b|elite trainer|premium collection|booster box|\bmini tins?\b|illustration (sp[ée]ciale )?rare|secret rare/i;
+const EXCLUDE = /moncolle|\bpeluches?\b|\bpocket\b|pok[eé]mon go\b|\bgo fest|pok[eé]mon unite|pok[eé]mon sleep|pok[eé]mon champions|pok[eé]mon presents|jcc pok[eé]mon live|tcg live|\banime\b|s[ée]rie anim[ée]e|\bfilm\b|\bswitch\b/i;
+const TCG = /\bjcc\b|\btcg\b|\bcartes?\b|\bextensions?\b|\bboosters?\b|\bdisplays?\b|\bcoffrets?\b|\betb\b|\bbundles?\b|pok[eé]box|\btripacks?\b|\bblisters?\b|pr[ée]-?commandes?|pre-?orders?|\bcards?\b|\bexpansions?\b|elite trainer|premium collection|booster box|\bmini tins?\b|illustration (sp[ée]ciale )?rare|secret rare|[a-zé]-ex\b|m[ée]ga-[ée]volution/i;
+const POKE = /pok[eé]mon|\bjcc\b|pikachu|m[ée]ga-?[ée]volution|\bme0?\d{1,2}\b|\bev\d|dracaufeu|[ée]voli\b|lucario|rayquaza|amphinobi|mewtwo/i;
 function tagFor(t, src) {
-  if (src.deals) return 'bonplan';
+  if (src.kind === 'deals') return 'bonplan';
   if (/pr[ée]-?commande|pre-?order|coffret|\betb\b|elite trainer|dresseur d.[ée]lite|\bbundle|\bdisplay|pok[ée]box|tripack|blister|premium collection|collection box|\btins?\b|booster box|calendrier de l.avent|advent calendar|collection (avec|premium|poster|classeur|ultra)/i.test(t)) return 'produit';
   if (/r[ée]v[ée]l[ée]e?s?|d[ée]voil[ée]e?s?|reveal|nouvelles cartes|new cards|spoil|premi[eè]res cartes|card list|liste des cartes|toutes les cartes/i.test(t)) return 'cartes';
   if (/championnat|tournoi|r[ée]gionaux|internationaux|\bworlds\b|championship|\bdecks?\b|m[ée]ta\b/i.test(t)) return 'jeu';
@@ -186,7 +220,7 @@ async function pokekalosCalendar() {
     for (let k = i + 1; k < Math.min(lines.length, i + 6); k++) {
       if (/^sortie le /i.test(noAcc(lines[k]))) break;
       if (price == null && /^\d{1,4}[.,]\d{2} ?€/.test(lines[k])) price = priceIn(lines[k]);
-      if (/^contenu du produit/i.test(lines[k]) && lines[k + 1] && !/^sortie le /i.test(noAcc(lines[k + 1]))) desc = lines[k + 1].slice(0, 260);
+      if (/^contenu du produit/i.test(lines[k]) && lines[k + 1] && !/^sortie le /i.test(noAcc(lines[k + 1])) && !/fiche [àa] venir/i.test(lines[k + 1])) desc = lines[k + 1].slice(0, 260);
     }
     const key = date + '|' + name;
     if (seen.has(key)) continue;
@@ -198,9 +232,7 @@ async function pokekalosCalendar() {
 }
 
 // ---- Programme principal ----
-let prev = { items: [], calendar: [] };
-try { prev = JSON.parse(await fs.readFile(OUT, 'utf8')); } catch {}
-const prevByUrl = new Map((prev.items || []).map(i => [i.u, i]));
+
 
 const results = await Promise.all(SOURCES.map(async src => ({ src, ...(await fromSource(src)) })));
 const fresh = [];
@@ -208,13 +240,16 @@ for (const { src, items } of results) {
   for (const it of items.slice(0, 40)) {
     const t = it.t.replace(/\s*[-|–]\s*(Pok[ée]kalos|Pok[ée]bip|Breakflip|Dexerto|Gamewave).*$/i, '').trim();
     if (EXCLUDE.test(t)) continue;
-    if (!src.tcg && !src.deals && !TCG.test(t + ' ' + it.desc.slice(0, 200))) continue;
-    if (src.deals && !/pok[eé]mon|\bME\d|\bEV\d|booster|display|coffret|etb|tripack|bundle|pok[ée]box/i.test(t)) continue;
+    const txt = t + ' ' + (it.desc || '').slice(0, 200);
+    if (src.kind === 'poke' && !TCG.test(txt)) continue;
+    if (src.kind === 'multi' && !(POKE.test(t) && TCG.test(txt))) continue;
+    if (src.kind === 'deals' && !(POKE.test(t) && /booster|display|coffret|etb|tripack|bundle|pok[ée]box|collection|mini-?bo[iî]te|carte/i.test(t))) continue;
     const pd = Date.parse(it.d);
     const old = prevByUrl.get(it.u);
     const d = Number.isFinite(pd) ? new Date(pd).toISOString() : old?.d || now.toISOString();
     const item = { t, u: it.u, d, src: src.id, lang: src.lang, tag: tagFor(t, src) };
-    const price = src.deals ? (priceIn(t) ?? priceIn(it.desc)) : null;
+    if (Number.isFinite(pd) || old?.dk) item.dk = 1; // date de publication connue (sinon : date où le robot l'a vue)
+    const price = src.kind === 'deals' ? (priceIn(t) ?? priceIn(it.desc)) : null;
     if (price != null) item.price = price;
     item._desc = it.desc;
     fresh.push(item);
@@ -230,7 +265,7 @@ const items = [...byUrl.values()].filter(i => i.d >= minDate).sort((a, b) => (a.
 const maxDate = new Date(Date.now() + 420 * 864e5).toISOString().slice(0, 10);
 const autoCal = [];
 for (const i of fresh) {
-  if (!['sortie', 'produit', 'bonplan', 'cartes'].includes(i.tag)) continue;
+  if (!['sortie', 'produit', 'bonplan', 'cartes'].includes(i.tag) || i.d < minDate) continue;
   let dates = datesIn(i.t, i.d);
   if (!dates.length && ['sortie', 'produit'].includes(i.tag)) {
     const sentence = (i._desc || '').split(/(?<=[.!?])\s+/).find(x => RELEASE_WORDS.test(x) && datesIn(x, i.d).length);
