@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.10.0';
+const APP_VERSION = '3.10.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1038,7 +1038,7 @@ function openZoom(card, variant) {
     zoomEl._set = (x, y, o) => {
       const sp = zc.style;
       sp.setProperty('--mx', (x * 100).toFixed(1) + '%'); sp.setProperty('--my', (y * 100).toFixed(1) + '%');
-      sp.setProperty('--rx', ((x - .5) * 30).toFixed(2) + 'deg'); sp.setProperty('--ry', ((.5 - y) * 30).toFixed(2) + 'deg');
+      sp.setProperty('--rx', ((x - .5) * 14).toFixed(2) + 'deg'); sp.setProperty('--ry', ((.5 - y) * 14).toFixed(2) + 'deg');
       sp.setProperty('--px', (x * 100).toFixed(1) + '%'); sp.setProperty('--py', (y * 100).toFixed(1) + '%');
       sp.setProperty('--o', o.toFixed(3));
     };
@@ -1066,7 +1066,7 @@ function openZoom(card, variant) {
   const step = now => {
     if (!zoomEl._intro || zoomEl.hidden) return;
     const k = Math.min(1, (now - t0) / 1500), b = Math.sin(k * Math.PI);
-    zoomEl._set(.15 + .7 * k, .3 + .35 * b, b * .9);
+    zoomEl._set(.2 + .6 * k, .35 + .25 * b, b * .7);
     if (k < 1) requestAnimationFrame(step); else { zoomEl._intro = false; zc.classList.remove('live'); zoomEl._set(.5, .5, 0); }
   };
   requestAnimationFrame(step);
