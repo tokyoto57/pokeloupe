@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.9.0';
+const APP_VERSION = '3.9.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1490,45 +1490,104 @@ async function viewDesigns() {
   const sets = data.sets || {};
   const cards = data.cards.map(([id, name, k, set, img, v]) => ({ id, name, k, set, v, image: tcgImg(img), lid: id.slice(set.length + 1), era: sets[set]?.s === 'xy' ? 'xy' : 'me', sn: sets[set]?.n || set, sy: (sets[set]?.d || '').slice(0, 4) }));
   const nOf = k => cards.filter(c => c.k === k).length;
+  const byId = new Map(cards.map(c => [c.id, c]));
   box.innerHTML = `<div class="seg nseg dzseg" id="dzSeg" role="group" aria-label="Design">${DESIGNS.filter(d => nOf(d.k)).map(d => `<button type="button" data-dz="${d.k}" aria-pressed="${d.k === dzSel}">${esc(d.l)} <span class="cnt">${nOf(d.k)}</span></button>`).join('')}</div>
     <p class="small dzdesc" id="dzDesc"></p>
     <div id="dzEra"></div>
     <div class="dzbar"><label class="search">${ic('search')}<input type="search" id="dzQ" placeholder="Pokémon, set…" value="${esc(dzQ)}" aria-label="Chercher dans ce design"></label>
       <select id="dzSort" aria-label="Ordre"><option value="new">Par extension</option><option value="exp">Plus chères</option><option value="cheap">Moins chères</option></select></div>
     <div class="seg seg-s dzfit" id="dzOwn" role="group" aria-label="Filtre"></div>
+    <div class="qa-bar">
+      <button type="button" id="qaBtn" class="${quickAdd ? 'main' : ''}" aria-pressed="${quickAdd}">${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}</button>
+      <p class="small qa-help"${quickAdd ? '' : ' hidden'}>Touche une carte pour en ajouter un exemplaire, « − » pour en retirer un, appui long pour ouvrir sa fiche et choisir la version.</p>
+    </div>
     <p class="small dzsum" id="dzSum"></p>
-    <div class="grid" id="dzGrid"></div><div id="dzMore"></div>
+    <div class="grid${quickAdd ? ' quick' : ''}" id="dzGrid"></div><div id="dzMore"></div>
     <p class="small" style="margin:16px 2px 0">Classement refait chaque matin avec les prix (moyenne Cardmarket des 7 derniers jours)${data.updated ? `, dernier le ${new Date(data.updated + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : ''}. Les nouvelles cartes de ces raretés s'ajoutent toutes seules.</p>`;
   $('#dzSort').value = dzSort;
-  const draw = () => {
-    if (!$('#dzGrid')) return;
+  // Cartes affichées selon le design, l'époque et la recherche
+  const pick = () => {
     const def = DESIGNS.find(d => d.k === dzSel && nOf(d.k)) || DESIGNS.find(d => nOf(d.k));
     dzSel = def.k;
     const owned = ownedIds(), q = norm(dzQ);
-    $('#dzDesc').textContent = def.d;
     const inDz = cards.filter(c => c.k === def.k);
-    const eras = def.k === 'JP' ? [['all', 'Toutes', inDz.length], ['me', 'Récentes', inDz.filter(c => c.era === 'me').length], ['xy', 'XY', inDz.filter(c => c.era === 'xy').length]].filter(e => e[2]) : [];
-    if (eras.length < 3) dzEra = 'all';
-    $('#dzEra').innerHTML = eras.length === 3 ? `<div class="seg seg-s dzfit" role="group" aria-label="Époque" style="margin-bottom:10px">${eras.map(([k, l, n]) => `<button type="button" data-era="${k}" aria-pressed="${dzEra === k}">${l} <span class="cnt">${n}</span></button>`).join('')}</div>` : '';
+    const eras = def.k === 'JP' ? [['all', 'Toutes', inDz.length], ['me', 'Récentes', inDz.filter(c => c.era === 'me').length], ['xy', 'XY', inDz.filter(c => c.era === 'xy').length]] : [];
+    if (!eras.length || eras.some(e => !e[2])) { eras.length = 0; dzEra = 'all'; }
     const all = inDz.filter(c => (dzEra === 'all' || c.era === dzEra) && (!q || norm(c.name + ' ' + c.sn).includes(q)));
-    const have = all.filter(c => owned.get(c.id)), miss = all.filter(c => !owned.get(c.id));
+    return { def, eras, owned, q, all, have: all.filter(c => owned.get(c.id)), miss: all.filter(c => !owned.get(c.id)) };
+  };
+  // Compteurs J'ai / Il me manque et total (mis à jour aussi après un ajout rapide)
+  const head = r => {
     const sum = a => a.reduce((t, c) => t + (c.v || 0), 0);
-    $('#dzOwn').innerHTML = [['all', 'Toutes', all.length], ['have', "J'ai", have.length], ['miss', 'Il me manque', miss.length]].map(([k, l, n]) => `<button type="button" data-own="${k}" aria-pressed="${dzOwn === k}">${l} <span class="cnt">${n}</span></button>`).join('');
-    $('#dzSum').innerHTML = all.length ? `Tu en as <b>${have.length}</b> sur ${all.length}${have.length ? ` (≈ ${eur(sum(have))})` : ''}${miss.length ? ` · il t'en manque ${miss.length}, ≈ <b>${eur(sum(miss))}</b> pour toutes les avoir` : ' · collection complète !'}` : '';
-    let list = dzOwn === 'have' ? have : dzOwn === 'miss' ? miss : all;
+    $('#dzOwn').innerHTML = [['all', 'Toutes', r.all.length], ['have', "J'ai", r.have.length], ['miss', 'Il me manque', r.miss.length]].map(([k, l, n]) => `<button type="button" data-own="${k}" aria-pressed="${dzOwn === k}">${l} <span class="cnt">${n}</span></button>`).join('');
+    $('#dzSum').innerHTML = r.all.length ? `Tu en as <b>${r.have.length}</b> sur ${r.all.length}${r.have.length ? ` (≈ ${eur(sum(r.have))})` : ''}${r.miss.length ? ` · il t'en manque ${r.miss.length}, ≈ <b>${eur(sum(r.miss))}</b> pour toutes les avoir` : ' · collection complète !'}` : '';
+  };
+  const tile = (c, owned) => {
+    const n = owned.get(c.id) || 0;
+    return tileHtml({ id: c.id, name: c.name, image: c.image, localId: c.v != null ? `${c.lid} · ${eur(c.v)}` : c.lid }, { owned: n, miss: !n })
+      .replace('</button>', quickAdd && n ? '<span class="qminus" data-minus="1" role="button" aria-label="Retirer un exemplaire">−</span></button>' : '</button>');
+  };
+  const draw = () => {
+    if (!$('#dzGrid')) return;
+    const r = pick();
+    $('#dzDesc').textContent = r.def.d;
+    $('#dzEra').innerHTML = r.eras.length ? `<div class="seg seg-s dzfit" role="group" aria-label="Époque" style="margin-bottom:10px">${r.eras.map(([k, l, n]) => `<button type="button" data-era="${k}" aria-pressed="${dzEra === k}">${l} <span class="cnt">${n}</span></button>`).join('')}</div>` : '';
+    head(r);
+    let list = dzOwn === 'have' ? r.have : dzOwn === 'miss' ? r.miss : r.all;
     if (dzSort === 'exp') list = list.slice().sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
     else if (dzSort === 'cheap') list = list.slice().sort((a, b) => (a.v ?? 1e9) - (b.v ?? 1e9));
     let html = '', last = null;
     for (const c of list.slice(0, dzMax)) {
       if (dzSort === 'new' && c.set !== last) { last = c.set; html += `<div class="gsep"><span>${esc(c.sn)}</span><span>${esc(c.sy)}</span></div>`; }
-      const n = owned.get(c.id) || 0;
-      html += tileHtml({ id: c.id, name: c.name, image: c.image, localId: c.v != null ? `${c.lid} · ${eur(c.v)}` : c.lid }, { owned: n, miss: !n });
+      html += tile(c, r.owned);
     }
-    $('#dzGrid').innerHTML = html || `<p class="empty" style="grid-column:1/-1">${q ? 'Aucune carte ne correspond à ta recherche.' : dzOwn === 'have' ? "Tu n'en as encore aucune." : 'Tu les as toutes !'}</p>`;
+    $('#dzGrid').innerHTML = html || `<p class="empty" style="grid-column:1/-1">${r.q ? 'Aucune carte ne correspond à ta recherche.' : dzOwn === 'have' ? "Tu n'en as encore aucune." : 'Tu les as toutes !'}</p>`;
     $('#dzMore').innerHTML = list.length > dzMax ? `<button type="button" class="sm" id="dzMoreBtn" style="width:100%;margin-top:12px">Voir les ${list.length - dzMax} suivantes</button>` : '';
     $('#dzMoreBtn')?.addEventListener('click', () => { dzMax += 120; draw(); });
   };
   dzRedraw = draw;
+  // Ajout rapide, comme dans une extension : +1 / −1 au toucher, la carte reste à sa place pour enchaîner
+  const quick = async (el, delta) => {
+    const cid = el.dataset.card;
+    el.classList.add('busy');
+    let card; try { card = await getCard(cid); } catch {}
+    el.classList.remove('busy');
+    if (!card) { toast('Carte indisponible (hors ligne ?)'); return; }
+    const vars = cardVars(card), known = vars.filter(([, , k]) => k).map(([v]) => v);
+    const mine = Object.values(S.coll).filter(e => e.id === cid);
+    let v = mine[0]?.variant || known[0] || 'normal';
+    if (delta < 0 && !mine.length) return;
+    const q = (S.coll[ownedKey(cid, v)]?.qty || 0) + delta;
+    upsert(card, v, { qty: Math.max(0, q) });
+    const r = pick(); head(r);
+    const c = byId.get(cid); if (!c || !el.isConnected) return;
+    const tmp = document.createElement('div'); tmp.innerHTML = tile(c, r.owned); const nt = tmp.firstElementChild;
+    nt.classList.add(delta > 0 ? 'pop' : 'unpop'); el.replaceWith(nt);
+    const lbl = (vars.find(([x]) => x === v) || [, ''])[1];
+    toast(`${delta > 0 ? '+1' : '−1'} ${card.name}${known.length > 1 ? ' · ' + lbl : ''}`);
+  };
+  const grid = $('#dzGrid');
+  let lpTimer = null, lpFired = false;
+  grid.addEventListener('pointerdown', e => {
+    if (!quickAdd) return; const t = e.target.closest('[data-card]'); if (!t || e.target.closest('[data-minus]')) return;
+    lpFired = false; clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => { lpFired = true; const list = [...grid.querySelectorAll('[data-card]')].map(x => x.dataset.card); openCard(t.dataset.card, { list }); }, 550);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => grid.addEventListener(ev, () => clearTimeout(lpTimer)));
+  grid.addEventListener('contextmenu', e => { if (quickAdd) e.preventDefault(); });
+  grid.addEventListener('click', e => {
+    if (!quickAdd) return;
+    const t = e.target.closest('[data-card]'); if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    if (lpFired) { lpFired = false; return; }
+    quick(t, e.target.closest('[data-minus]') ? -1 : 1);
+  });
+  $('#qaBtn').addEventListener('click', () => {
+    quickAdd = !quickAdd;
+    const b = $('#qaBtn'); b.classList.toggle('main', quickAdd); b.setAttribute('aria-pressed', quickAdd); b.innerHTML = `${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}`;
+    view.querySelector('.qa-help').hidden = !quickAdd;
+    grid.classList.toggle('quick', quickAdd); draw();
+  });
   $('#dzSeg').addEventListener('click', e => {
     const b = e.target.closest('[data-dz]'); if (!b) return;
     dzSel = b.dataset.dz; dzEra = 'all'; dzMax = 120;
