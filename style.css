@@ -455,3 +455,12 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .zcard .zglare{background:radial-gradient(farthest-corner circle at var(--mx) var(--my),rgba(255,255,255,.55) 6%,rgba(255,255,255,.12) 30%,rgba(0,0,0,.2) 95%);mix-blend-mode:overlay;opacity:calc(var(--o) * .45)}
 .zhint{color:rgba(255,255,255,.72);font-size:13.5px;margin:0;text-align:center}
 @media(prefers-reduced-motion:reduce){.zcard{transition:none}}
+/* État des cartes */
+.condrow{display:flex;align-items:center;gap:10px;margin-top:12px}
+.condrow .condseg{flex:1}
+.condseg button{min-width:0;padding:0 2px;font-size:13px}
+#condDef{margin-top:6px}
+.condpct{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px;margin-top:12px}
+.condpct label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.condpct span{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.condpct input{width:64px;min-height:38px;padding:0 8px;text-align:right}

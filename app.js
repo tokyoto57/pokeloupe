@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.10.1';
+const APP_VERSION = '3.11.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -60,46 +60,51 @@ async function api(path, ttlH = 12, force = false, lang = S.lang) {
 // Les extensions de Pokémon TCG Pocket (jeu mobile : A1, B2, P-A…) n'ont pas de cartes physiques : on les masque
 const isPocket = id => /^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id);
 const getSets = async () => S.sets ||= ((await api('/sets', 12)) || []).filter(s => !isPocket(s.id)).slice().reverse();
-// Trous de la base en français : image de la fiche anglaise (même carte), sinon secours TCGplayer préparé par le robot
-// (history/fallback.json : image et prix des cartes que TCGdex n'a pas encore, ex. promos MEP, Collection Classique)
+// Trous de la base de cartes, comblés dans cet ordre (history/fallback.json, préparé chaque jour par le robot) :
+// image : scan français (Poképédia), sinon image anglaise de la même carte, sinon TCGplayer ;
+// prix : Cardmarket (guide des prix publié par Cardmarket), sinon TCGplayer en dernier recours
 let fbP = null;
 const getFallback = () => fbP ||= fetch('history/fallback.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => d?.cards || {}).catch(() => ({}));
 const tpFromFb = t => Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [{ n: 'normal', h: 'holofoil', r: 'reverse-holofoil' }[k] || k, { marketPrice: v[0] || null, midPrice: v[1] || null, lowPrice: v[2] || null }]));
 const hasPrice = c => !!(c?.pricing?.cardmarket || c?.pricing?.tcgplayer);
+const cmFromFb = (v, id) => ({ avg: v[0] || null, low: v[1] || null, trend: v[2] || null, avg1: v[3] || null, avg7: v[4] || null, avg30: v[5] || null, idProduct: id || null });
 async function completeCard(c) {
   if (!c || c._done) return c;
   c._done = 1;
+  const f = (!c.image || !c.pricing?.cardmarket) ? (await getFallback())[c.id] : null;
+  if (!c.image && f?.f) { c.image = 'ppd:' + f.f; c._img = 'ppd'; }
+  if (!c.pricing?.cardmarket && f?.c) { c.pricing = { ...(c.pricing || {}), cardmarket: cmFromFb(f.c, f.m) }; c._price = 'cm'; }
   if (S.lang !== 'en' && (!c.image || !hasPrice(c))) {
     const en = await api('/cards/' + encodeURIComponent(c.id), 72, false, 'en').catch(() => null);
     if (!c.image && en?.image) { c.image = en.image; c._img = 'en'; }
     if (!hasPrice(c) && hasPrice(en)) c.pricing = en.pricing;
   }
-  // Pas d'image du tout mais produit TCGplayer connu : son image
-  const pid = Object.values(c.pricing?.tcgplayer || {}).find(v => v?.productId)?.productId;
+  // Pas d'image du tout mais produit TCGplayer connu : son image (version anglaise)
+  const pid = Object.values(c.pricing?.tcgplayer || {}).find(v => v?.productId)?.productId || f?.p;
   if (!c.image && pid) { c.image = 'tcgp:' + pid; c._img = 'tcgp'; }
-  if (!c.image || !hasPrice(c)) {
-    const f = (await getFallback())[c.id];
-    if (f && !c.image && f.p) { c.image = 'tcgp:' + f.p; c._img = 'tcgp'; }
-    if (f?.t && !hasPrice(c)) { c.pricing = { ...(c.pricing || {}), tcgplayer: tpFromFb(f.t) }; c._price = 'tcgp'; }
-  }
+  if (f?.t && !hasPrice(c)) { c.pricing = { ...(c.pricing || {}), tcgplayer: tpFromFb(f.t) }; c._price = 'tcgp'; }
   return c;
 }
 async function getSet(id) {
   const d = await api('/sets/' + encodeURIComponent(id), 12);
   if (!d || d._done || !(d.cards || []).some(c => !c.image)) return d;
   d._done = 1;
-  if (S.lang !== 'en') {
+  const fb = await getFallback();
+  for (const c of d.cards) if (!c.image && fb[c.id]?.f) c.image = 'ppd:' + fb[c.id].f;
+  if (S.lang !== 'en' && d.cards.some(c => !c.image)) {
     const en = await api('/sets/' + encodeURIComponent(id), 72, false, 'en').catch(() => null);
     const by = new Map((en?.cards || []).map(c => [String(c.localId), c.image]));
     for (const c of d.cards) if (!c.image && by.get(String(c.localId))) c.image = by.get(String(c.localId));
   }
-  if (d.cards.some(c => !c.image)) { const fb = await getFallback(); for (const c of d.cards) if (!c.image && fb[c.id]?.p) c.image = 'tcgp:' + fb[c.id].p; }
+  for (const c of d.cards) if (!c.image && fb[c.id]?.p) c.image = 'tcgp:' + fb[c.id].p;
   return d;
 }
 const getCard = async (id, force) => completeCard(await api('/cards/' + encodeURIComponent(id), 12, force));
 const imgOf = (c, q = 'low') => {
   const u = c?.image; if (!u) return '';
   if (u.startsWith('tcgp:')) return `https://tcgplayer-cdn.tcgplayer.com/product/${encodeURIComponent(u.slice(5))}_${q === 'high' ? 'in_1000x1000' : '200w'}.jpg`;
+  // Scan Poképédia : miniature pour les grilles, original pour la fiche et le zoom
+  if (u.startsWith('ppd:')) { const path = u.slice(4).replace(/[^\w%./'()~-]/g, encodeURIComponent), file = path.split('/').pop(); return q === 'high' ? `https://www.pokepedia.fr/images/${path}` : `https://www.pokepedia.fr/images/thumb/${path}/300px-${file}`; }
   return safeImg(u + '/' + q + '.webp');
 };
 
@@ -170,6 +175,18 @@ const ownedKey = (id, variant) => id + '|' + variant;
 const ownedVars = () => { const m = new Map(); for (const e of Object.values(S.coll)) { if (!m.has(e.id)) m.set(e.id, new Set()); m.get(e.id).add(e.variant); } return m; };
 const VAR_SHORT = { reverse: 'R', holo: 'H', firstEdition: '1re' };
 const ownedIds = () => { const m = new Map(); for (const e of Object.values(S.coll)) m.set(e.id, (m.get(e.id) || 0) + e.qty); return m; };
+// État des cartes (échelle Cardmarket). Cardmarket ne publie pas de prix par état : valeur d'une carte du classeur
+// = prix Cardmarket × pourcentage de son état (estimations réglables dans Réglages)
+const CONDS = [['NM', 'Near Mint'], ['EX', 'Excellent'], ['GD', 'Good'], ['LP', 'Light Played'], ['PL', 'Played'], ['PO', 'Poor']];
+const COND_PCT = { NM: 100, EX: 85, GD: 65, LP: 50, PL: 35, PO: 20 };
+const condOf = e => e?.cond || S.cond?.def || 'GD';
+const condPct = c => { const v = Number(S.cond?.pct?.[c]); return v > 0 && v <= 100 ? v : COND_PCT[c] ?? 100; };
+const condVal = (mkt, c) => mkt == null ? null : Math.round(mkt * condPct(c)) / 100;
+const condLbl = c => (CONDS.find(x => x[0] === c) || [, c])[1];
+function applyCond() {
+  for (const e of Object.values(S.coll)) { if (e.mkt === undefined) e.mkt = e.value ?? null; e.value = condVal(e.mkt, condOf(e)); }
+  saveColl(); recordTotal();
+}
 function collValue() { let v = 0, buy = 0, n = 0; for (const e of Object.values(S.coll)) { v += (e.value || 0) * e.qty; buy += (e.buy || 0) * e.qty; n += e.qty; } return { v, buy, n }; }
 function pushHist(arr, val) {
   if (val == null) return arr;
@@ -183,6 +200,7 @@ function upsert(card, variant, patch) {
   const e = S.coll[k] || { key: k, id: card.id, variant, qty: 0, buy: null, added: Date.now(), hist: [] };
   Object.assign(e, { name: card.name, setId: card.set?.id, setName: card.set?.name, localId: card.localId, official: card.set?.cardCount?.official, image: card.image || '', rarity: card.rarity || '', value: p.value, upd: Date.now(), dex: dexOf(card), cat: card.category || '' }, patch);
   e.hist = pushHist(e.hist || [], p.value);
+  e.mkt = p.value; e.value = condVal(p.value, condOf(e));
   if (e.qty <= 0) delete S.coll[k]; else S.coll[k] = e;
   saveColl(); recordTotal();
 }
@@ -203,7 +221,7 @@ async function refreshPrices(force = false, onProg) {
         const card = await getCard(id, force);
         if (card) for (const e of Object.values(S.coll).filter(e => e.id === id)) {
           const p = priceOf(card, e.variant);
-          e.value = p.value; e.upd = Date.now(); e.hist = pushHist(e.hist || [], p.value);
+          e.mkt = p.value; e.value = condVal(p.value, condOf(e)); e.upd = Date.now(); e.hist = pushHist(e.hist || [], p.value);
           e.rarity = card.rarity || e.rarity; e.image = card.image || e.image;
           if (Array.isArray(card.dexId) || !Array.isArray(e.dex)) e.dex = dexOf(card); e.cat = card.category || e.cat;
         }
@@ -1119,7 +1137,7 @@ async function openCard(id, opts = {}) {
         <div class="tpcell"><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
       </div>
       ${p.value == null ? '<p class="small">Pas encore de prix pour cette carte (sortie récente ou pas listée).</p>' : ''}
-      ${card._img || card._price ? `<p class="small srcnote">${[card._img === 'en' ? "Image de la version anglaise : la base de cartes n'a pas encore l'image française." : card._img === 'tcgp' ? "Image TCGplayer (version anglaise) : la base de cartes n'a pas encore d'image pour cette carte." : '', card._price === 'tcgp' ? "Prix TCGplayer (États-Unis, converti en €) : la base de cartes n'a pas encore de prix Cardmarket pour cette carte." : ''].filter(Boolean).join(' ')}</p>` : ''}
+      ${card._img || card._price ? `<p class="small srcnote">${[card._img === 'ppd' ? 'Image : scan de la carte française (Poképédia).' : card._img === 'en' ? "Image de la version anglaise : aucun scan français trouvé pour l'instant." : card._img === 'tcgp' ? 'Image TCGplayer (version anglaise) : aucun scan français trouvé pour l\'instant.' : '', card._price === 'cm' ? 'Prix Cardmarket retrouvé par PokéLoupe dans le guide des prix de Cardmarket (la base de cartes ne relie pas encore cette carte).' : card._price === 'tcgp' ? "Prix TCGplayer (États-Unis, converti en €) : cette carte n'a pas encore de prix sur Cardmarket." : ''].filter(Boolean).join(' ')}</p>` : ''}
       ${pokedexHtml(dexNums, shiny)}
       <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
@@ -1129,7 +1147,9 @@ async function openCard(id, opts = {}) {
           <div class="qty"><button id="qm" aria-label="Retirer un exemplaire">−</button><output id="qv">${qty}</output><button id="qp" aria-label="Ajouter un exemplaire">+</button></div>
           <label class="grow small">Prix d'achat unitaire (€)<input type="number" id="buy" inputmode="decimal" min="0" step="0.01" value="${e?.buy ?? ''}" ${qty ? '' : 'disabled'}></label>
         </div>
-        ${qty && e?.buy ? `<p style="margin:10px 0 0">Plus-value : ${(() => { const g = ((p.value || 0) - e.buy) * qty; return `<b class="chg ${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${eur(g)}</b>`; })()}</p>` : ''}
+        ${qty ? `<div class="condrow"><span class="small">État</span><div class="seg seg-s condseg" id="condCard" role="group" aria-label="État de ta carte">${CONDS.map(([k, l]) => `<button type="button" data-c="${k}" aria-pressed="${condOf(e) === k}" title="${l}">${k}</button>`).join('')}</div></div>
+        <p class="small" style="margin:8px 0 0">Ta carte vaut ≈ <b>${eur(e.value)}</b> : ${condLbl(condOf(e))}, ${condPct(condOf(e))} % du prix Cardmarket (réglable dans Réglages).</p>` : ''}
+        ${qty && e?.buy ? `<p style="margin:10px 0 0">Plus-value : ${(() => { const g = ((e.value ?? p.value ?? 0) - e.buy) * qty; return `<b class="chg ${g >= 0 ? 'up' : 'down'}">${g >= 0 ? '+' : ''}${eur(g)}</b>`; })()}</p>` : ''}
         ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} ${singleVar ? 'Ajouter au classeur' : 'Ajouter la version ' + esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</button>` : ''}
       </div>
       <div class="links">
@@ -1151,6 +1171,11 @@ async function openCard(id, opts = {}) {
     zb?.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openZoom(card, variant); } });
     $('#shinyBtn')?.addEventListener('click', () => { shiny = !shiny; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
+    body.querySelectorAll('#condCard [data-c]').forEach(b => b.addEventListener('click', () => {
+      const ce = S.coll[ownedKey(card.id, variant)]; if (!ce) return;
+      ce.cond = b.dataset.c; if (ce.mkt === undefined) ce.mkt = p.value ?? ce.value ?? null; ce.value = condVal(ce.mkt, ce.cond);
+      saveColl(); recordTotal(); render(); refreshCurrent();
+    }));
     $('#qm').addEventListener('click', () => setQty(qty - 1));
     const vlabel = singleVar ? '' : ` (${(vars.find(([v]) => v === variant) || [, 'Normale'])[1]})`;
     $('#qp').addEventListener('click', () => { setQty(qty + 1); if (!qty) toast(`Ajoutée au classeur${vlabel}`); });
@@ -1244,7 +1269,7 @@ function ring(p, size = 92) {
   return `<svg class="ring" viewBox="0 0 92 92" width="${size}" height="${size}" aria-hidden="true"><circle cx="46" cy="46" r="${r}" fill="none" stroke="var(--line)" stroke-width="9"/><circle cx="46" cy="46" r="${r}" fill="none" stroke="hsl(${h} 72% 46%)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * p / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 46 46)"/><text x="46" y="52" text-anchor="middle" font-size="19" font-weight="800" fill="currentColor">${Math.round(p)}%</text></svg>`;
 }
 const VAR_LBL = { holo: 'Holo', reverse: 'Reverse', firstEdition: '1re éd.' };
-const trendOf = e => { const h = e.hist || []; const old = h.find(x => x[0] >= daysAgo(30) && x[0] < today()); return old && e.value ? pct(e.value, old[1]) : null; };
+const trendOf = e => { const h = e.hist || []; const old = h.find(x => x[0] >= daysAgo(30) && x[0] < today()); const v = e.mkt ?? e.value; return old && v ? pct(v, old[1]) : null; };
 
 // --- Réglages : pack graphique ---
 const packOpen = new Set(['Interface']);
@@ -1584,7 +1609,7 @@ const DESIGNS = [
 ];
 let dzSel = 'JP', dzEra = 'all', dzOwn = 'all', dzSort = 'new', dzQ = '', dzMax = 120, designsP = null, designsT = 0;
 const getDesigns = () => { if (!designsP || Date.now() - designsT > 6e5) { designsT = Date.now(); designsP = getJson('history/designs.json'); } return designsP; };
-const tcgImg = u => !u ? '' : /^https:|^tcgp:/.test(u) ? u : 'https://assets.tcgdex.net/' + u;
+const tcgImg = u => !u ? '' : /^https:|^tcgp:|^ppd:/.test(u) ? u : 'https://assets.tcgdex.net/' + u;
 async function viewDesigns() {
   $('#title').textContent = 'Designs';
   dzRedraw = null;
@@ -2326,6 +2351,13 @@ function viewSettings() {
       <label class="small" style="display:block;margin-top:10px">Langue des cartes
         <select id="lang"><option value="fr">Français</option><option value="en">Anglais</option></select></label>
     </div>
+    <h2 class="h">${ic('grade')} État de tes cartes</h2>
+    <div class="panel">
+      <p class="small" style="margin:0 0 10px">Cardmarket ne publie pas ses prix par état. La valeur de ton classeur = prix Cardmarket × le pourcentage de l'état de chaque carte. Ces pourcentages sont des estimations : ajuste-les en comparant sur Cardmarket les offres en Good et en Near Mint de quelques cartes. Tu peux aussi changer l'état d'une carte dans sa fiche.</p>
+      <span class="small">État par défaut de tes cartes</span>
+      <div class="seg seg-s condseg" id="condDef" role="group" aria-label="État par défaut">${CONDS.map(([k, l]) => `<button type="button" data-c="${k}" aria-pressed="${(S.cond?.def || 'GD') === k}" title="${l}">${k}</button>`).join('')}</div>
+      <div class="condpct">${CONDS.map(([k, l]) => `<label class="small">${l}<span><input type="number" min="1" max="100" step="1" inputmode="numeric" data-cp="${k}" value="${condPct(k)}"> %</span></label>`).join('')}</div>
+    </div>
     <h2 class="h">${ic('save')} Sauvegarde et synchro</h2>
     <div class="panel">
       <p class="small" style="margin-top:0">Ton classeur est enregistré sur cet appareil. Pour l'avoir sur le PC et le téléphone, exporte ici puis importe le fichier sur l'autre appareil.</p>
@@ -2351,6 +2383,19 @@ function viewSettings() {
   });
   $('#lang').addEventListener('change', async e => { S.lang = e.target.value; S.sets = null; mem.clear(); await idb.set('lang', S.lang); toast(S.lang === 'fr' ? 'Cartes en français' : 'Cartes en anglais'); });
   $('#inst')?.addEventListener('click', async () => { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; viewSettings(); });
+  // État des cartes : défaut et pourcentages
+  const saveCond = () => { idb.set('cond', S.cond).catch(() => {}); applyCond(); };
+  view.querySelectorAll('#condDef [data-c]').forEach(b => b.addEventListener('click', () => {
+    S.cond = { ...(S.cond || {}), def: b.dataset.c };
+    view.querySelectorAll('#condDef [data-c]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    saveCond(); toast(`Classeur estimé en ${condLbl(b.dataset.c)} (${condPct(b.dataset.c)} % du prix Cardmarket)`);
+  }));
+  view.querySelectorAll('[data-cp]').forEach(inp => inp.addEventListener('change', () => {
+    const v = Math.round(Number(inp.value));
+    S.cond = { ...(S.cond || {}), pct: { ...(S.cond?.pct || {}) } };
+    if (v >= 1 && v <= 100) S.cond.pct[inp.dataset.cp] = v; else { delete S.cond.pct[inp.dataset.cp]; inp.value = condPct(inp.dataset.cp); }
+    saveCond();
+  }));
   $('#refresh').addEventListener('click', async ev => {
     if (!Object.keys(S.coll).length) { toast('Classeur vide'); return; }
     ev.target.disabled = true;
@@ -2402,6 +2447,9 @@ addEventListener('hashchange', route);
     S.gkey = (await idb.get('gkey')) || '';
     S.gmodel = (await idb.get('gmodel')) || null;
     S.gmodels = (await idb.get('gmodels')) || {};
+    S.cond = (await idb.get('cond')) || { def: 'GD', pct: {} };
+    // Une fois : valeur du marché gardée à part, valeur de chaque carte selon son état
+    if (Object.values(S.coll).some(e => e.mkt === undefined)) applyCond();
     await refreshPack();
     DEX = await getDex();
     await loadFx();

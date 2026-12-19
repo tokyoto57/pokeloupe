@@ -1,7 +1,7 @@
 // PokéLoupe service worker
 // - Fichiers de l'appli et historique : réseau d'abord (les mises à jour arrivent tout de suite), cache si hors ligne.
 // - Images des cartes et module OCR : cache d'abord.
-const VERSION = 'pokeloupe-v3.10.1';
+const VERSION = 'pokeloupe-v3.11.0';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png', './data/dex.json'];
 
@@ -51,7 +51,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.hostname === 'assets.tcgdex.net') return e.respondWith(imgCache('pokeloupe-img', req));
   // Images TCGplayer (secours des cartes sans image dans la base) : pas d'en-têtes CORS, le cache du navigateur s'en charge
-  if (url.hostname === 'tcgplayer-cdn.tcgplayer.com') return;
+  if (url.hostname === 'tcgplayer-cdn.tcgplayer.com' || url.hostname === 'www.pokepedia.fr') return;
   if (url.hostname === 'cdn.jsdelivr.net' || url.hostname.endsWith('projectnaptha.com')) return e.respondWith(cacheFirst('pokeloupe-lib', req));
   if (url.origin !== location.origin) {
     // Images du pack graphique chargées depuis une adresse externe : gardées pour le hors ligne
