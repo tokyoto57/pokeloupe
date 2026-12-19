@@ -62,9 +62,9 @@ for (const set of tracked) {
     const row = [id, c?.name || brief?.name || id, c?.rarity || '',
       cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'].map(k => z(cm[k])) : [],
       [tpp('normal'), tpp('holofoil'), tpp('reverse-holofoil') || tpp('reverseHolofoil')]];
-    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row];
+    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row, c?.image || brief?.image || ''];
   });
-  for (const r of res) allRows.push({ set: set.id, setName: set.name, row: r[4] });
+  for (const r of res) allRows.push({ set: set.id, setName: set.name, row: r[4], img: r[5] });
   // Valeurs de toutes les cartes de l'extension (écrasées à chaque relevé)
   await fs.mkdir(path.join('history', set.id), { recursive: true });
   await fs.writeFile(path.join('history', set.id, 'stats.json'), JSON.stringify({
@@ -156,6 +156,49 @@ try {
     .sort((a, b) => b.p - a.p);
   await fs.writeFile('history/market.json', JSON.stringify({ format: 'pokeloupe-market', v: 1, updated: today, fx: Math.round(fx * 10000) / 10000, releases, base, top, up, down, sets }));
   console.log(`Actu : ${releases.length} sorties récentes, ${base.length} nouveautés de la base, ${up.length} hausses, ${down.length} baisses.`);
+
+  // 5) Designs (Extensions → Designs dans l'appli) : cartes classées par style d'illustration, avec image et prix
+  try {
+    let D = {};
+    try { D = JSON.parse(await fs.readFile('data/designs.json', 'utf8')); } catch {}
+    const nrm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const RX = [['JP', /mega attack|mega attaque/], ['SIR', /speciale|special illustration/], ['IR', /^illustration rare$/], ['GOLD', /hyper/],
+      ['SHINY', /shiny|chromatique/], ['FA', /^ultra rare$/], ['SPE', /pikachu rare|rgb|futuris|noir blanc|black white/]];
+    const designOf = x => {
+      if (D.extra?.[x.row[0]]) return D.extra[x.row[0]];
+      if ((D.retroSets || []).includes(x.set)) return 'RETRO';
+      const n = nrm(x.row[2]);
+      for (const [k, rx] of RX) if (rx.test(n)) return k;
+      return null;
+    };
+    const rel = u => (u || '').replace(/^https:\/\/assets\.tcgdex\.net\//, '');
+    const info = new Map(details.filter(Boolean).map(d => [d.id, d]));
+    const setsOut = {}, out = [];
+    const add = (setId, row, k, img) => {
+      const d = info.get(setId);
+      if (d && !setsOut[setId]) setsOut[setId] = { n: d.name, d: d.releaseDate || '', s: d.serie?.id || '' };
+      out.push([row[0], row[1], k, setId, rel(img), val(row).v ?? null]);
+    };
+    for (const x of allRows) { const k = designOf(x); if (k) add(x.set, x.row, k, x.img); }
+    // M-EX de l'ère XY : le nom de l'attaque y est écrit en japonais, dans l'illustration
+    const cand = [];
+    for (const d of details) if (d && d.serie?.id === 'xy') for (const b of d.cards || []) if (/EX\b/.test(b.name || '') && !/primo|primal/i.test(b.name)) cand.push({ d, b });
+    const megas = (await pool(cand, 6, async ({ d, b }) => {
+      const c = await get(lang, '/cards/' + encodeURIComponent(b.id));
+      const isMega = /^M[\s-]|^M[ée]ga[\s-]/.test(b.name) || /m[ée]ga/i.test(c?.stage || '') || /EX\b/.test(c?.evolveFrom || '');
+      if (!isMega) return null;
+      let img = c?.image || b.image || '', cm = c?.pricing?.cardmarket, tp = c?.pricing?.tcgplayer;
+      if (!img || !cm) { const en = await get('en', '/cards/' + encodeURIComponent(b.id)); img ||= en?.image || ''; cm ||= en?.pricing?.cardmarket; tp ||= en?.pricing?.tcgplayer; }
+      const z = v => num(v) || 0, tpp = k => z(tp?.[k]?.marketPrice ?? tp?.[k]?.midPrice);
+      return { set: d.id, img, stage: c?.stage || '', row: [b.id, c?.name || b.name, c?.rarity || '', cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg'].map(k => z(cm[k])) : [], [tpp('normal'), tpp('holofoil'), 0]] };
+    })).filter(Boolean);
+    for (const m of megas) add(m.set, m.row, 'JP', m.img);
+    const lid = (c) => c[0].slice(c[3].length + 1);
+    out.sort((a, b) => ((setsOut[b[3]]?.d || '').localeCompare(setsOut[a[3]]?.d || '')) || a[3].localeCompare(b[3]) || lid(a).localeCompare(lid(b), 'fr', { numeric: true }));
+    await fs.writeFile('history/designs.json', JSON.stringify({ format: 'pokeloupe-designs', v: 1, updated: today, sets: setsOut, cards: out }));
+    const cnt = {}; for (const c of out) cnt[c[2]] = (cnt[c[2]] || 0) + 1;
+    console.log(`Designs : ${out.length} cartes ${JSON.stringify(cnt)}. M-EX XY (${megas.length}/${cand.length} candidates) : ${megas.map(m => `${m.row[0]} ${m.row[1]} [${m.stage}]${m.img ? '' : ' sans image'}`).join(' ; ')}`);
+  } catch (e) { console.error('Designs non calculés :', e.message); }
 } catch (e) { console.error('Données de l\'onglet Actu non calculées :', e.message); }
 
 console.log(`OK : ${priced}/${cards} cartes avec un prix, ${calls} appels, ${fails} échecs.`);

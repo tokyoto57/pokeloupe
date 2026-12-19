@@ -1,0 +1,9 @@
+{
+  "note": "Classement des designs pour l'appli (Extensions → Designs). extra : cartes dont la rareté ne dit pas le design (promos). retroSets : extensions au design d'origine.",
+  "extra": {
+    "mep-023": "JP",
+    "mep-032": "JP",
+    "mep-033": "JP"
+  },
+  "retroSets": ["30th-c"]
+}
