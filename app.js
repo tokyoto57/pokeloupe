@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.12.1';
+const APP_VERSION = '3.12.2';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -64,14 +64,22 @@ const getSets = async () => S.sets ||= ((await api('/sets', 12)) || []).filter(s
 // image : scan français (Poképédia), sinon image anglaise de la même carte, sinon TCGplayer ;
 // prix : Cardmarket (guide des prix publié par Cardmarket), sinon TCGplayer en dernier recours
 let fbP = null;
-const getFallback = () => fbP ||= fetch('history/fallback.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => d?.cards || {}).catch(() => ({}));
+// FB_EXP : extension Cardmarket de chaque extension (pour ouvrir Cardmarket directement sur la bonne carte)
+let FB_EXP = {};
+const getFallback = () => fbP ||= fetch('history/fallback.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => { FB_EXP = d?.exp || {}; return d?.cards || {}; }).catch(() => ({}));
+// Lien Cardmarket d'une carte : recherche limitée à son extension Cardmarket, pour tomber sur la carte et pas sur tout le Pokémon
+const cmLink = card => {
+  const ex = FB_EXP[card?.set?.id]?.[0];
+  return `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(card?.name || '')}${ex ? `&idExpansion=${encodeURIComponent(ex)}` : ''}`;
+};
 const tpFromFb = t => Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [{ n: 'normal', h: 'holofoil', r: 'reverse-holofoil' }[k] || k, { marketPrice: v[0] || null, midPrice: v[1] || null, lowPrice: v[2] || null }]));
 const hasPrice = c => !!(c?.pricing?.cardmarket || c?.pricing?.tcgplayer);
 const cmFromFb = (v, id) => ({ avg: v[0] || null, low: v[1] || null, trend: v[2] || null, avg1: v[3] || null, avg7: v[4] || null, avg30: v[5] || null, idProduct: id || null });
 async function completeCard(c) {
   if (!c || c._done) return c;
   c._done = 1;
-  const f = (!c.image || !c.pricing?.cardmarket) ? (await getFallback())[c.id] : null;
+  const fbAll = await getFallback(); // charge aussi les extensions Cardmarket (lien direct)
+  const f = (!c.image || !c.pricing?.cardmarket) ? fbAll[c.id] : null;
   if (!c.image && f?.f) { c.image = 'ppd:' + f.f; c._img = 'ppd'; }
   if (!c.pricing?.cardmarket && f?.c) { c.pricing = { ...(c.pricing || {}), cardmarket: cmFromFb(f.c, f.m) }; c._price = 'cm'; }
   if (S.lang !== 'en' && (!c.image || !hasPrice(c))) {
@@ -1153,7 +1161,7 @@ async function openCard(id, opts = {}) {
         ${!qty ? `<button class="main big" id="add" style="width:100%;margin-top:10px">${ic('plus')} ${singleVar ? 'Ajouter au classeur' : 'Ajouter la version ' + esc((vars.find(([v]) => v === variant) || [, 'Normale'])[1])}</button>` : ''}
       </div>
       <div class="links">
-        <a class="btn" href="https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(card.name)}" target="_blank" rel="noopener">Cardmarket ↗</a>
+        <a class="btn" href="${esc(cmLink(card))}" target="_blank" rel="noopener">Cardmarket ↗</a>
         <a class="btn" href="https://www.ebay.fr/sch/i.html?LH_Sold=1&LH_Complete=1&_nkw=${encodeURIComponent(q)}" target="_blank" rel="noopener">eBay vendues ↗</a>
         <a class="btn" href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Historique ancien (PriceCharting) ↗</a>
         ${card.set?.id ? `<a class="btn" href="#set-${encodeURIComponent(card.set.id)}" id="toSet">Voir l'extension</a>` : ''}

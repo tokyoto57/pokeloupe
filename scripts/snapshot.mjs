@@ -97,7 +97,7 @@ console.log(`Secours TCGplayer : ${tcGroups.length} groupes.`);
 let fbPrev = {};
 try { fbPrev = JSON.parse(await fs.readFile('history/fallback.json', 'utf8')); } catch {}
 const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 4;
+const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 5;
 const ckey = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, 'et').replace(/[^a-z0-9]+/g, '');
 
 // 1c) Cardmarket : guide des prix et catalogue publiés par Cardmarket (fichiers complets, lus une fois par jour).
@@ -317,6 +317,15 @@ try {
     const en = await enImgs(d.id);
     for (const c of left) { if (en.get(String(c.localId))) continue; const hit = await fbFor(d.id, c.localId); if (hit) { const e = fbOut[c.id] ||= {}; e.p = hit.pid; e.i = 1; } }
   }
+  // Extension Cardmarket de chaque extension (lien direct vers la carte dans l'appli) : quelques cartes suffisent
+  if (weekly && cmProd.size) {
+    const todo = details.filter(d => d && d.serie?.id !== 'tcgp' && !cmExp.has(d.id) && (d.cards || []).length);
+    await pool(todo, 4, async d => {
+      const cs = d.cards, pickIds = [...new Set([cs[0], cs[Math.floor(cs.length / 2)], cs[cs.length - 1]].map(c => c.id))];
+      for (const cid of pickIds) { const c = await get(lang, '/cards/' + encodeURIComponent(cid)); const ip = c?.pricing?.cardmarket?.idProduct; if (ip) noteExp(d.id, ip); }
+    });
+    console.log(`Cardmarket : extension connue pour ${cmExp.size} extensions.`);
+  }
   const CM_MAIN = { sma: 'sm115', 'swsh4.5sv': 'swsh4.5', 'swsh12.5gg': 'swsh12.5', swsh9tg: 'swsh9', swsh10tg: 'swsh10', swsh11tg: 'swsh11', swsh12tg: 'swsh12', cel25cc: 'cel25' };
   const EXTRA = ['sma', 'swsh4.5sv', 'swsh12.5gg', 'swsh9tg', 'swsh10tg', 'swsh11tg', 'swsh12tg', 'cel25cc', 'xyp', 'smp', 'swshp', 'svp', 'g1', 'sm7.5', 'sm3.5', 'det1', 'xya', 'dpp', 'np', 'basep', 'hgssp', 'bwp'];
   if (weekly) {
@@ -480,8 +489,8 @@ try {
   // Fichier de secours lu par l'appli : f = scan français Poképédia, c/m = prix Cardmarket (guide public) et produit,
   // p/i = image TCGplayer, t = prix TCGplayer (dernier recours)
   try {
-    const exp = Object.fromEntries([...cmExp.entries()].map(([k, m]) => [k, [...m.keys()]]));
-    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 4, updated: today, checked: weekly ? today : fbPrev.checked,
+    const exp = Object.fromEntries([...cmExp.entries()].map(([k, m]) => [k, [...m.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0])]));
+    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 5, updated: today, checked: weekly ? today : fbPrev.checked,
       src: 'Poképédia (scans français), Cardmarket (guide des prix), TCGplayer (tcgcsv.com)', exp, cards: fbOut }));
     const v = Object.values(fbOut);
     console.log(`Secours : ${v.length} cartes (${v.filter(e => e.f).length} scans français, ${v.filter(e => e.i).length} images TCGplayer, ${v.filter(e => e.c).length} prix Cardmarket, ${v.filter(e => e.t && !e.c).length} prix TCGplayer seuls).`);
