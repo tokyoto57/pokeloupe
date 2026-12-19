@@ -193,11 +193,14 @@ try {
       return { set: d.id, img, stage: c?.stage || '', row: [b.id, c?.name || b.name, c?.rarity || '', cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg'].map(k => z(cm[k])) : [], [tpp('normal'), tpp('holofoil'), 0]] };
     })).filter(Boolean);
     for (const m of megas) add(m.set, m.row, 'JP', m.img);
+    // Image absente en français (promos récentes surtout) : on prend l'anglaise, le design est le même
+    const noImg = out.filter(c => !c[4]);
+    await pool(noImg, 6, async c => { const en = await get('en', '/cards/' + encodeURIComponent(c[0])); if (en?.image) c[4] = rel(en.image); });
     const lid = (c) => c[0].slice(c[3].length + 1);
     out.sort((a, b) => ((setsOut[b[3]]?.d || '').localeCompare(setsOut[a[3]]?.d || '')) || a[3].localeCompare(b[3]) || lid(a).localeCompare(lid(b), 'fr', { numeric: true }));
     await fs.writeFile('history/designs.json', JSON.stringify({ format: 'pokeloupe-designs', v: 1, updated: today, sets: setsOut, cards: out }));
     const cnt = {}; for (const c of out) cnt[c[2]] = (cnt[c[2]] || 0) + 1;
-    console.log(`Designs : ${out.length} cartes ${JSON.stringify(cnt)}. M-EX XY (${megas.length}/${cand.length} candidates) : ${megas.map(m => `${m.row[0]} ${m.row[1]} [${m.stage}]${m.img ? '' : ' sans image'}`).join(' ; ')}`);
+    console.log(`Designs : ${out.length} cartes ${JSON.stringify(cnt)}, ${noImg.filter(c => !c[4]).length}/${noImg.length} toujours sans image. M-EX XY (${megas.length}/${cand.length} candidates) : ${megas.map(m => `${m.row[0]} ${m.row[1]} [${m.stage}]${m.img ? '' : ' sans image'}`).join(' ; ')}`);
   } catch (e) { console.error('Designs non calculés :', e.message); }
 } catch (e) { console.error('Données de l\'onglet Actu non calculées :', e.message); }
 
