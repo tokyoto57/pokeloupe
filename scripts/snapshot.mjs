@@ -97,8 +97,8 @@ console.log(`Secours TCGplayer : ${tcGroups.length} groupes.`);
 let fbPrev = {};
 try { fbPrev = JSON.parse(await fs.readFile('history/fallback.json', 'utf8')); } catch {}
 const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 3;
-const ckey = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 4;
+const ckey = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, 'et').replace(/[^a-z0-9]+/g, '');
 
 // 1c) Cardmarket : guide des prix et catalogue publiés par Cardmarket (fichiers complets, lus une fois par jour).
 // Sert aux cartes que TCGdex ne relie pas à Cardmarket : même extension Cardmarket que leurs voisines, même nom et mêmes attaques.
@@ -121,7 +121,9 @@ const cmExp = new Map(Object.entries(fbPrev.exp || {}).map(([k, v]) => [k, new M
 const noteExp = (setId, idProduct) => { const pr = cmProd.get(idProduct); if (!pr) return; const m = cmExp.get(setId) || new Map(); m.set(pr.exp, (m.get(pr.exp) || 0) + 1); cmExp.set(setId, m); };
 const cmUsed = new Map(); // setId -> produits déjà pris
 const cmVals = g => [g.avg, g.low, g.trend, g.avg1, g.avg7, g.avg30].map(v => num(v) || 0);
-async function cmFor(setId, cardId) {
+// ref : prix TCGplayer de la même carte (en $, retrouvé par numéro) quand il existe. Sert à départager plusieurs versions
+// d'une carte au même nom et aux mêmes attaques (ex. Dracaufeu-GX normal et chromatique) et à écarter un produit manifestement faux.
+async function cmFor(setId, cardId, ref = null) {
   const exps = [...(cmExp.get(setId) || new Map()).entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
   if (!exps.length || !cmGuide.size) return null;
   const en = await get('en', '/cards/' + encodeURIComponent(cardId)); if (!en?.name) return null;
@@ -130,8 +132,13 @@ async function cmFor(setId, cardId) {
   for (const x of exps) {
     let c = (cmByExp.get(x) || []).filter(e => e.base === base && !used.has(e.id));
     if (c.length > 1 && atk) { const f = c.filter(e => e.atk === atk); if (f.length) c = f; }
-    c.sort((a, b) => a.id - b.id);
-    for (const e of c) { const g = cmGuide.get(e.id); if (g && cmVals(g).some(Boolean)) { used.add(e.id); cmUsed.set(setId, used); return { id: e.id, v: cmVals(g) }; } }
+    c = c.map(e => ({ e, g: cmGuide.get(e.id) })).filter(x => x.g && cmVals(x.g).some(Boolean)).map(x => ({ ...x, p: num(x.g.avg7) ?? num(x.g.avg30) ?? num(x.g.trend) ?? num(x.g.avg) }));
+    if (ref > 0) {
+      const eur = ref * 0.9, d = x => x.p ? Math.abs(Math.log(x.p / eur)) : 99;
+      c.sort((a, b) => d(a) - d(b));
+      c = c.filter(x => d(x) < Math.log(4)); // plus de 4 fois d'écart avec TCGplayer : pas la bonne carte
+    } else c.sort((a, b) => a.e.id - b.e.id);
+    if (c.length) { used.add(c[0].e.id); cmUsed.set(setId, used); return { id: c[0].e.id, v: cmVals(c[0].g) }; }
   }
   return null;
 }
@@ -254,7 +261,8 @@ for (const set of tracked) {
       if (!r[5] && ppImg.has(r[0])) { (fbOut[r[0]] ||= {}).f = ppImg.get(r[0]); r[5] = 'ppd:' + ppImg.get(r[0]); }
       const noImg = !r[5] && !en?.get(String(lid));
       if (noCm) {
-        const m = await cmFor(set.id, r[0]);
+        const ref = tcGroups.length && !NO_NUM.has(set.id) ? await fbFor(set.id, lid) : null;
+        const m = await cmFor(set.id, r[0], ref?.t?.h?.[0] || ref?.t?.n?.[0] || ref?.t?.r?.[0] || null);
         if (m) { const e = fbOut[r[0]] ||= {}; e.c = m.v; e.m = m.id; row[3] = cmRow(m.v); r[1] = num(m.v[3]) ?? num(m.v[4]) ?? num(m.v[5]) ?? num(m.v[2]); }
       }
       const noPrice = !(row[3] || []).some(v => v > 0) && !(row[4] || []).some(v => v > 0);
@@ -326,10 +334,10 @@ try {
       }
       for (const c of all) {
         if (!c || c.pricing?.cardmarket || c.pricing?.tcgplayer) continue;
-        const m = await cmFor(id, c.id);
+        const hit = tcGroups.length ? await fbFor(id, c.localId) : null;
+        const m = await cmFor(id, c.id, hit?.t?.h?.[0] || hit?.t?.n?.[0] || hit?.t?.r?.[0] || null);
         if (m) { const e = fbOut[c.id] ||= {}; e.c = m.v; e.m = m.id; nc++; continue; }
-        if (!tcGroups.length) continue;
-        const hit = await fbFor(id, c.localId); if (hit?.t) { const e = fbOut[c.id] ||= {}; e.p ||= hit.pid; e.t = hit.t; nt++; }
+        if (hit?.t) { const e = fbOut[c.id] ||= {}; e.p ||= hit.pid; e.t = hit.t; nt++; }
       }
     }
     console.log(`Secours : vérification hebdomadaire des prix absents de TCGdex, ${nc} retrouvés sur Cardmarket, ${nt} seulement chez TCGplayer.`);
@@ -473,7 +481,7 @@ try {
   // p/i = image TCGplayer, t = prix TCGplayer (dernier recours)
   try {
     const exp = Object.fromEntries([...cmExp.entries()].map(([k, m]) => [k, [...m.keys()]]));
-    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 3, updated: today, checked: weekly ? today : fbPrev.checked,
+    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 4, updated: today, checked: weekly ? today : fbPrev.checked,
       src: 'Poképédia (scans français), Cardmarket (guide des prix), TCGplayer (tcgcsv.com)', exp, cards: fbOut }));
     const v = Object.values(fbOut);
     console.log(`Secours : ${v.length} cartes (${v.filter(e => e.f).length} scans français, ${v.filter(e => e.i).length} images TCGplayer, ${v.filter(e => e.c).length} prix Cardmarket, ${v.filter(e => e.t && !e.c).length} prix TCGplayer seuls).`);
