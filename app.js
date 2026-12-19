@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.8.2';
+const APP_VERSION = '3.9.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -675,7 +675,7 @@ function tileHtml(c, { owned = 0, miss = false, variant = '' } = {}) {
 
 // ---------- Vues ----------
 const view = $('#view');
-const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, actu: (...a) => viewNews(...a), reglages: viewSettings };
+const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, actu: (...a) => viewNews(...a), reglages: viewSettings, designs: (...a) => viewDesigns(...a) };
 // Quelques vraies cartes de la dernière extension, pour l'ambiance
 let featuredP = null;
 function featured() {
@@ -692,7 +692,7 @@ function featured() {
 const fanHtml = urls => urls.length ? `<div class="fan" aria-hidden="true">${urls.slice(0, 3).map(u => `<img src="${esc(u)}" alt="" decoding="async">`).join('')}</div>` : '';
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'classeur';
-  const tab = h.startsWith('set-') ? 'extensions' : h;
+  const tab = h.startsWith('set-') || h === 'designs' ? 'extensions' : h;
   document.querySelectorAll('.tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   window.scrollTo(0, 0);
   if (h.startsWith('set-')) return viewSet(h.slice(4));
@@ -1100,7 +1100,8 @@ document.addEventListener('click', e => {
   openCard(t.dataset.card, { variant: t.dataset.variant || '', list });
 });
 // Rafraîchit la vue derrière la fiche (classeur / extension) sans perdre le scroll
-function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } }
+let dzRedraw = null; // vue Designs affichée : redessine la grille après un ajout depuis la fiche
+function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } else if (h === 'designs') dzRedraw?.(); }
 
 // --- Classeur ---
 // --- Icônes (SVG maison) ---
@@ -1403,7 +1404,7 @@ let setQ = '', setMode = 'list';
 async function viewSets() {
   $('#title').textContent = 'Extensions';
   view.innerHTML = `<div class="seg" id="setModeSeg" role="group" aria-label="Affichage"><button type="button" data-m="list" aria-pressed="${setMode === 'list'}">${ic('layers')} Toutes</button><button type="button" data-m="rank" aria-pressed="${setMode === 'rank'}">${ic('spark')} Meilleur booster</button></div>
-    <div id="setListBox"${setMode === 'rank' ? ' hidden' : ''}><label class="search" style="margin-top:12px">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div></div>
+    <div id="setListBox"${setMode === 'rank' ? ' hidden' : ''}><a class="set dzlink" href="#designs" style="margin-top:12px"><span class="lgbox"><span class="lgph">${ic('spark')}</span></span><span><span class="nm">Chercher par design</span><span class="small" style="display:block">Caractères japonais, illustrations, gold, full art…</span></span><span class="pct">${ic('back', 'flip')}</span></a><label class="search" style="margin-top:12px">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div></div>
     <div id="setRankBox"${setMode === 'list' ? ' hidden' : ''}></div>`;
   let sets;
   try { sets = await getSets(); } catch { $('#slist').innerHTML = '<p class="empty">Impossible de charger les extensions (connexion ?).</p>'; return; }
@@ -1463,6 +1464,83 @@ async function viewSets() {
   $('#sq').addEventListener('input', ev => { setQ = ev.target.value; draw(); });
   draw();
   if (setMode === 'rank') drawRank();
+}
+
+// --- Designs : chercher des cartes par style d'illustration (index refait chaque matin par le robot des prix) ---
+const DESIGNS = [
+  { k: 'JP', l: 'Caractères japonais', d: "Le nom de l'attaque écrit en grand, en japonais, dans l'illustration. Récentes (Méga-Évolution) : les « Méga attaque rare » et 3 promos. XY (2014-2016) : les M-EX, d'où vient ce style." },
+  { k: 'SIR', l: 'Illustration spéciale', d: "Une scène illustrée sur toute la carte, pour les Pokémon-ex et les Dresseurs." },
+  { k: 'IR', l: 'Illustration rare', d: "Le Pokémon dans son décor, illustré sur toute la carte." },
+  { k: 'GOLD', l: 'Gold', d: "Cartes dorées : hyper rares et méga hyper rares." },
+  { k: 'FA', l: 'Full art', d: "Pokémon-ex et Dresseurs en pleine carte, texturés (ultra rares)." },
+  { k: 'SHINY', l: 'Chromatiques', d: "Pokémon chromatiques (shiny), surtout dans Destinées de Paldea." },
+  { k: 'SPE', l: 'Spéciales', d: "Pikachu des 30 ans, RGB et futuristes, Noir & Blanc." },
+  { k: 'RETRO', l: 'Rétro', d: "Collection Classique des 30 ans : des cartes cultes dans leur design d'origine." }
+];
+let dzSel = 'JP', dzEra = 'all', dzOwn = 'all', dzSort = 'new', dzQ = '', dzMax = 120, designsP = null, designsT = 0;
+const getDesigns = () => { if (!designsP || Date.now() - designsT > 6e5) { designsT = Date.now(); designsP = getJson('history/designs.json'); } return designsP; };
+const tcgImg = u => !u ? '' : /^https:/.test(u) ? u : 'https://assets.tcgdex.net/' + u;
+async function viewDesigns() {
+  $('#title').textContent = 'Designs';
+  dzRedraw = null;
+  view.innerHTML = `<a href="#extensions" class="backlink">${ic('back')} Toutes les extensions</a><div id="dzBox"><p class="empty"><span class="spin"></span> Chargement des designs…</p></div>`;
+  const data = await getDesigns();
+  const box = $('#dzBox'); if (!box) return;
+  if (!data?.cards?.length) { box.innerHTML = '<p class="empty">Les designs arrivent avec le prochain relevé des prix (chaque matin).</p>'; return; }
+  const sets = data.sets || {};
+  const cards = data.cards.map(([id, name, k, set, img, v]) => ({ id, name, k, set, v, image: tcgImg(img), lid: id.slice(set.length + 1), era: sets[set]?.s === 'xy' ? 'xy' : 'me', sn: sets[set]?.n || set, sy: (sets[set]?.d || '').slice(0, 4) }));
+  const nOf = k => cards.filter(c => c.k === k).length;
+  box.innerHTML = `<div class="seg nseg dzseg" id="dzSeg" role="group" aria-label="Design">${DESIGNS.filter(d => nOf(d.k)).map(d => `<button type="button" data-dz="${d.k}" aria-pressed="${d.k === dzSel}">${esc(d.l)} <span class="cnt">${nOf(d.k)}</span></button>`).join('')}</div>
+    <p class="small dzdesc" id="dzDesc"></p>
+    <div id="dzEra"></div>
+    <div class="dzbar"><label class="search">${ic('search')}<input type="search" id="dzQ" placeholder="Pokémon, set…" value="${esc(dzQ)}" aria-label="Chercher dans ce design"></label>
+      <select id="dzSort" aria-label="Ordre"><option value="new">Par extension</option><option value="exp">Plus chères</option><option value="cheap">Moins chères</option></select></div>
+    <div class="seg seg-s dzfit" id="dzOwn" role="group" aria-label="Filtre"></div>
+    <p class="small dzsum" id="dzSum"></p>
+    <div class="grid" id="dzGrid"></div><div id="dzMore"></div>
+    <p class="small" style="margin:16px 2px 0">Classement refait chaque matin avec les prix (moyenne Cardmarket des 7 derniers jours)${data.updated ? `, dernier le ${new Date(data.updated + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}` : ''}. Les nouvelles cartes de ces raretés s'ajoutent toutes seules.</p>`;
+  $('#dzSort').value = dzSort;
+  const draw = () => {
+    if (!$('#dzGrid')) return;
+    const def = DESIGNS.find(d => d.k === dzSel && nOf(d.k)) || DESIGNS.find(d => nOf(d.k));
+    dzSel = def.k;
+    const owned = ownedIds(), q = norm(dzQ);
+    $('#dzDesc').textContent = def.d;
+    const inDz = cards.filter(c => c.k === def.k);
+    const eras = def.k === 'JP' ? [['all', 'Toutes', inDz.length], ['me', 'Récentes', inDz.filter(c => c.era === 'me').length], ['xy', 'XY', inDz.filter(c => c.era === 'xy').length]].filter(e => e[2]) : [];
+    if (eras.length < 3) dzEra = 'all';
+    $('#dzEra').innerHTML = eras.length === 3 ? `<div class="seg seg-s dzfit" role="group" aria-label="Époque" style="margin-bottom:10px">${eras.map(([k, l, n]) => `<button type="button" data-era="${k}" aria-pressed="${dzEra === k}">${l} <span class="cnt">${n}</span></button>`).join('')}</div>` : '';
+    const all = inDz.filter(c => (dzEra === 'all' || c.era === dzEra) && (!q || norm(c.name + ' ' + c.sn).includes(q)));
+    const have = all.filter(c => owned.get(c.id)), miss = all.filter(c => !owned.get(c.id));
+    const sum = a => a.reduce((t, c) => t + (c.v || 0), 0);
+    $('#dzOwn').innerHTML = [['all', 'Toutes', all.length], ['have', "J'ai", have.length], ['miss', 'Il me manque', miss.length]].map(([k, l, n]) => `<button type="button" data-own="${k}" aria-pressed="${dzOwn === k}">${l} <span class="cnt">${n}</span></button>`).join('');
+    $('#dzSum').innerHTML = all.length ? `Tu en as <b>${have.length}</b> sur ${all.length}${have.length ? ` (≈ ${eur(sum(have))})` : ''}${miss.length ? ` · il t'en manque ${miss.length}, ≈ <b>${eur(sum(miss))}</b> pour toutes les avoir` : ' · collection complète !'}` : '';
+    let list = dzOwn === 'have' ? have : dzOwn === 'miss' ? miss : all;
+    if (dzSort === 'exp') list = list.slice().sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
+    else if (dzSort === 'cheap') list = list.slice().sort((a, b) => (a.v ?? 1e9) - (b.v ?? 1e9));
+    let html = '', last = null;
+    for (const c of list.slice(0, dzMax)) {
+      if (dzSort === 'new' && c.set !== last) { last = c.set; html += `<div class="gsep"><span>${esc(c.sn)}</span><span>${esc(c.sy)}</span></div>`; }
+      const n = owned.get(c.id) || 0;
+      html += tileHtml({ id: c.id, name: c.name, image: c.image, localId: c.v != null ? `${c.lid} · ${eur(c.v)}` : c.lid }, { owned: n, miss: !n });
+    }
+    $('#dzGrid').innerHTML = html || `<p class="empty" style="grid-column:1/-1">${q ? 'Aucune carte ne correspond à ta recherche.' : dzOwn === 'have' ? "Tu n'en as encore aucune." : 'Tu les as toutes !'}</p>`;
+    $('#dzMore').innerHTML = list.length > dzMax ? `<button type="button" class="sm" id="dzMoreBtn" style="width:100%;margin-top:12px">Voir les ${list.length - dzMax} suivantes</button>` : '';
+    $('#dzMoreBtn')?.addEventListener('click', () => { dzMax += 120; draw(); });
+  };
+  dzRedraw = draw;
+  $('#dzSeg').addEventListener('click', e => {
+    const b = e.target.closest('[data-dz]'); if (!b) return;
+    dzSel = b.dataset.dz; dzEra = 'all'; dzMax = 120;
+    $('#dzSeg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    draw();
+  });
+  $('#dzEra').addEventListener('click', e => { const b = e.target.closest('[data-era]'); if (b) { dzEra = b.dataset.era; dzMax = 120; draw(); } });
+  $('#dzOwn').addEventListener('click', e => { const b = e.target.closest('[data-own]'); if (b) { dzOwn = b.dataset.own; dzMax = 120; draw(); } });
+  $('#dzSort').addEventListener('change', e => { dzSort = e.target.value; dzMax = 120; draw(); });
+  $('#dzQ').addEventListener('input', e => { dzQ = e.target.value; dzMax = 120; draw(); });
+  draw();
+  $('#dzSeg [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 // ---------- Valeur de l'extension et rentabilité d'un booster ----------

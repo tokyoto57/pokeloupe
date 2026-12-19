@@ -410,3 +410,15 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .ntag.t-hot{background:var(--red);color:#fff}
 .nrow.deal .cp{margin-left:4px}
 .nrow.deal .nm{line-height:1.5}
+/* Designs */
+.dzlink .lgph .ic{width:26px;height:26px;color:var(--brand)}
+.dzlink .pct .ic.flip,.ic.flip{transform:scaleX(-1)}
+.dzseg{margin-top:6px}
+.dzseg button{flex:none;padding:0 12px}
+.dzdesc{margin:10px 2px}
+.dzbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0 0 10px}
+.dzbar select{width:auto;padding-right:10px}
+.dzsum{margin:10px 2px 12px}
+.grid .gsep{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-weight:700;font-size:14.5px;margin:6px 2px -4px}
+.grid .gsep span:last-child{color:var(--mute);font-size:12px;font-weight:600}
+.dzfit button{flex:1 1 auto}
