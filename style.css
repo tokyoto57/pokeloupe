@@ -422,3 +422,36 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .grid .gsep{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-weight:700;font-size:14.5px;margin:6px 2px -4px}
 .grid .gsep span:last-child{color:var(--mute);font-size:12px;font-weight:600}
 .dzfit button{flex:1 1 auto}
+/* Fiche : image cliquable (zoom) */
+.cardimg[role=button]{cursor:zoom-in}
+.cardimg .zbadge{position:absolute;right:6px;bottom:6px;z-index:2;width:28px;height:28px;border-radius:99px;display:grid;place-items:center;background:rgba(10,12,30,.62);color:#fff;pointer-events:none}
+.cardimg .zbadge .ic{width:15px;height:15px}
+.srcnote{margin:8px 2px 0}
+/* Carte en grand avec reflets */
+.zoom{position:fixed;inset:0;z-index:60;background:rgba(6,8,20,.9);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:calc(56px + env(safe-area-inset-top)) 12px calc(20px + env(safe-area-inset-bottom));touch-action:none;animation:zin .18s ease;overscroll-behavior:contain}
+.zoom[hidden]{display:none}
+@keyframes zin{from{opacity:0}to{opacity:1}}
+.zoom .zclose{position:absolute;top:calc(10px + env(safe-area-inset-top));right:12px;color:#fff;background:rgba(255,255,255,.14);border:0}
+.zstage{perspective:1000px;touch-action:none}
+.zcard{--mx:50%;--my:50%;--rx:0deg;--ry:0deg;--px:50%;--py:50%;--o:0;position:relative;display:block;width:min(88vw,calc((100dvh - 150px) * 63 / 88),480px);aspect-ratio:63/88;border-radius:4.6%/3.3%;overflow:hidden;background:#15182b;transform:rotateY(var(--rx)) rotateX(var(--ry));transition:transform .6s cubic-bezier(.2,.9,.3,1.25);box-shadow:0 30px 60px -18px rgba(0,0,0,.85);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;will-change:transform}
+.zcard.live{transition:none}
+.zcard img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;-webkit-user-drag:none}
+.zcard i{position:absolute;inset:0;pointer-events:none;transition:opacity .5s}
+.zcard.live i{transition:none}
+/* Arc-en-ciel holographique */
+.zcard .zshine{background:repeating-linear-gradient(115deg,#ff6b81 0%,#ffd36b 6%,#9dff7a 12%,#6bfff0 18%,#7a9dff 24%,#e07aff 30%,#ff6b81 36%);background-size:400% 400%;background-position:var(--px) var(--py);mix-blend-mode:color-dodge;filter:brightness(.55) contrast(1.5) saturate(1.3);opacity:calc(var(--o) * .75)}
+.zcard[data-fx=plain] .zshine{display:none}
+/* holo : seulement l'illustration ; reverse : tout sauf l'illustration */
+.zcard[data-fx=holo] .zshine{clip-path:inset(10.5% 7.5% 47.5% 7.5%)}
+.zcard[data-fx=reverse] .zshine{clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 10.5%,7.5% 10.5%,7.5% 52.5%,92.5% 52.5%,92.5% 10.5%,0 10.5%)}
+.zcard[data-fx=full] .zshine{opacity:calc(var(--o) * .6)}
+.zcard[data-fx=shiny] .zshine{opacity:calc(var(--o) * .4)}
+.zcard[data-fx=gold] .zshine{background:repeating-linear-gradient(115deg,#5c3d00 0%,#ffe08a 7%,#b07d12 14%,#fff4c9 21%,#5c3d00 28%);background-size:400% 400%;background-position:var(--px) var(--py);mix-blend-mode:overlay;filter:none;opacity:calc(var(--o) * .9)}
+/* Paillettes autour de la lumière */
+.zcard .zspark{background-image:radial-gradient(circle,rgba(255,255,255,.95) 0 .7px,transparent 1.5px),radial-gradient(circle,rgba(255,250,220,.85) 0 .6px,transparent 1.3px);background-size:9px 11px,13px 7px;background-position:calc(var(--px) * .3) calc(var(--py) * .2),calc(var(--px) * -.25) calc(var(--py) * .35);-webkit-mask-image:radial-gradient(circle at var(--mx) var(--my),#000 0,transparent 45%);mask-image:radial-gradient(circle at var(--mx) var(--my),#000 0,transparent 45%);mix-blend-mode:screen;opacity:0}
+.zcard[data-fx=full] .zspark,.zcard[data-fx=gold] .zspark{opacity:calc(var(--o) * .55)}
+.zcard[data-fx=shiny] .zspark{opacity:calc(var(--o) * .95)}
+/* Reflet de lumière */
+.zcard .zglare{background:radial-gradient(farthest-corner circle at var(--mx) var(--my),rgba(255,255,255,.75) 6%,rgba(255,255,255,.22) 26%,rgba(0,0,0,.38) 90%);mix-blend-mode:overlay;opacity:calc(var(--o) * .85)}
+.zhint{color:rgba(255,255,255,.72);font-size:13.5px;margin:0;text-align:center}
+@media(prefers-reduced-motion:reduce){.zcard{transition:none}}

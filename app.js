@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.9.1';
+const APP_VERSION = '3.10.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -39,14 +39,14 @@ const saveTotals = () => idb.set('totals', S.totals);
 // ---------- API TCGdex avec cache ----------
 const API = () => `https://api.tcgdex.net/v2/${S.lang}`;
 const mem = new Map();
-async function api(path, ttlH = 12, force = false) {
-  const key = `c:${S.lang}:${path}`;
+async function api(path, ttlH = 12, force = false, lang = S.lang) {
+  const key = `c:${lang}:${path}`;
   if (!force && mem.has(key)) return mem.get(key);
   let cached = null;
   try { cached = await idb.get(key); } catch {}
   if (!force && cached && Date.now() - cached.t < ttlH * 36e5) { mem.set(key, cached.d); return cached.d; }
   try {
-    const r = await fetch(API() + path);
+    const r = await fetch(`https://api.tcgdex.net/v2/${lang}${path}`);
     if (r.status === 404) return null;
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
@@ -60,9 +60,48 @@ async function api(path, ttlH = 12, force = false) {
 // Les extensions de Pokémon TCG Pocket (jeu mobile : A1, B2, P-A…) n'ont pas de cartes physiques : on les masque
 const isPocket = id => /^(A|B)\d+[a-z]?$|^P-[A-Z]$/i.test(id);
 const getSets = async () => S.sets ||= ((await api('/sets', 12)) || []).filter(s => !isPocket(s.id)).slice().reverse();
-const getSet = id => api('/sets/' + encodeURIComponent(id), 12);
-const getCard = (id, force) => api('/cards/' + encodeURIComponent(id), 12, force);
-const imgOf = (c, q = 'low') => c?.image ? safeImg(c.image + '/' + q + '.webp') : '';
+// Trous de la base en français : image de la fiche anglaise (même carte), sinon secours TCGplayer préparé par le robot
+// (history/fallback.json : image et prix des cartes que TCGdex n'a pas encore, ex. promos MEP, Collection Classique)
+let fbP = null;
+const getFallback = () => fbP ||= fetch('history/fallback.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => d?.cards || {}).catch(() => ({}));
+const tpFromFb = t => Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [{ n: 'normal', h: 'holofoil', r: 'reverse-holofoil' }[k] || k, { marketPrice: v[0] || null, midPrice: v[1] || null, lowPrice: v[2] || null }]));
+const hasPrice = c => !!(c?.pricing?.cardmarket || c?.pricing?.tcgplayer);
+async function completeCard(c) {
+  if (!c || c._done) return c;
+  c._done = 1;
+  if (S.lang !== 'en' && (!c.image || !hasPrice(c))) {
+    const en = await api('/cards/' + encodeURIComponent(c.id), 72, false, 'en').catch(() => null);
+    if (!c.image && en?.image) { c.image = en.image; c._img = 'en'; }
+    if (!hasPrice(c) && hasPrice(en)) c.pricing = en.pricing;
+  }
+  // Pas d'image du tout mais produit TCGplayer connu : son image
+  const pid = Object.values(c.pricing?.tcgplayer || {}).find(v => v?.productId)?.productId;
+  if (!c.image && pid) { c.image = 'tcgp:' + pid; c._img = 'tcgp'; }
+  if (!c.image || !hasPrice(c)) {
+    const f = (await getFallback())[c.id];
+    if (f && !c.image && f.p) { c.image = 'tcgp:' + f.p; c._img = 'tcgp'; }
+    if (f?.t && !hasPrice(c)) { c.pricing = { ...(c.pricing || {}), tcgplayer: tpFromFb(f.t) }; c._price = 'tcgp'; }
+  }
+  return c;
+}
+async function getSet(id) {
+  const d = await api('/sets/' + encodeURIComponent(id), 12);
+  if (!d || d._done || !(d.cards || []).some(c => !c.image)) return d;
+  d._done = 1;
+  if (S.lang !== 'en') {
+    const en = await api('/sets/' + encodeURIComponent(id), 72, false, 'en').catch(() => null);
+    const by = new Map((en?.cards || []).map(c => [String(c.localId), c.image]));
+    for (const c of d.cards) if (!c.image && by.get(String(c.localId))) c.image = by.get(String(c.localId));
+  }
+  if (d.cards.some(c => !c.image)) { const fb = await getFallback(); for (const c of d.cards) if (!c.image && fb[c.id]?.p) c.image = 'tcgp:' + fb[c.id].p; }
+  return d;
+}
+const getCard = async (id, force) => completeCard(await api('/cards/' + encodeURIComponent(id), 12, force));
+const imgOf = (c, q = 'low') => {
+  const u = c?.image; if (!u) return '';
+  if (u.startsWith('tcgp:')) return `https://tcgplayer-cdn.tcgplayer.com/product/${encodeURIComponent(u.slice(5))}_${q === 'high' ? 'in_1000x1000' : '200w'}.jpg`;
+  return safeImg(u + '/' + q + '.webp');
+};
 
 // ---------- Prix ----------
 // Versions d'une carte. La base de cartes oublie souvent la reverse des extensions récentes :
@@ -970,6 +1009,68 @@ async function findByName(q) {
 
 // --- Fiche carte ---
 let chartRange = '3M';
+// ---------- Carte en grand, avec ses reflets (toucher l'image dans la fiche) ----------
+// Effet selon la rareté et la version : illustration brillante (holo), cadre brillant (reverse), toute la carte (full art,
+// illustrations, ex…), dorée (gold), pailletée (chromatiques), simple reflet (normale)
+function fxOf(card, variant) {
+  const t = tierOf(card?.rarity || ''), r = normName(card?.rarity || ''), n = String(card?.name || '').trim();
+  if (t === 'HR' || /\bgold\b|\bdoree?s?\b/.test(r)) return 'gold';
+  if (t === 'SR' || t === 'SUR' || /shiny|chromatique|radiant|radieu/.test(r)) return 'shiny';
+  if (['SIR', 'IR', 'UR', 'MAR', 'BWR', 'FUR', 'RGB', 'PIKA', 'DR'].includes(t) || /secret|ultra|full art|illustration|magnifique|arc en ciel|rainbow/.test(r)) return 'full';
+  if (SINGLE_FINISH.test(card?.set?.id || '')) return 'full';
+  if (variant === 'reverse') return 'reverse';
+  if (/(^|[\s-])(EX|GX|V|VMAX|VSTAR|V-UNION|ex)$/.test(n)) return 'full';
+  if (variant === 'holo' || t === 'ACE' || /holo/.test(r)) return 'holo';
+  return 'plain';
+}
+let zoomEl = null;
+function closeZoom() { if (zoomEl && !zoomEl.hidden) { zoomEl._intro = false; zoomEl.hidden = true; } }
+function openZoom(card, variant) {
+  const src = imgOf(card, 'high'); if (!src) return;
+  if (!zoomEl) {
+    zoomEl = document.createElement('div');
+    zoomEl.className = 'zoom'; zoomEl.hidden = true;
+    zoomEl.setAttribute('role', 'dialog'); zoomEl.setAttribute('aria-modal', 'true'); zoomEl.setAttribute('aria-label', 'Carte en grand');
+    zoomEl.innerHTML = `<button type="button" class="close zclose" aria-label="Fermer">×</button><div class="zstage"><div class="zcard"><img alt="" draggable="false"><i class="zshine"></i><i class="zspark"></i><i class="zglare"></i></div></div><p class="zhint">Glisse le doigt sur la carte pour voir ses reflets</p>`;
+    document.body.appendChild(zoomEl);
+    const st = zoomEl.querySelector('.zstage'), zc = zoomEl.querySelector('.zcard');
+    // x, y : position du doigt sur la carte (0 à 1) ; o : intensité des reflets
+    zoomEl._set = (x, y, o) => {
+      const sp = zc.style;
+      sp.setProperty('--mx', (x * 100).toFixed(1) + '%'); sp.setProperty('--my', (y * 100).toFixed(1) + '%');
+      sp.setProperty('--rx', ((x - .5) * 30).toFixed(2) + 'deg'); sp.setProperty('--ry', ((.5 - y) * 30).toFixed(2) + 'deg');
+      sp.setProperty('--px', (x * 100).toFixed(1) + '%'); sp.setProperty('--py', (y * 100).toFixed(1) + '%');
+      sp.setProperty('--o', o.toFixed(3));
+    };
+    const at = e => { const r = st.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    let drag = false;
+    const go = e => { zoomEl._intro = false; zc.classList.add('live'); const [x, y] = at(e); zoomEl._set(x, y, 1); };
+    const end = () => { drag = false; zc.classList.remove('live'); zoomEl._set(.5, .5, 0); };
+    zc.addEventListener('pointerdown', e => { drag = true; try { zc.setPointerCapture(e.pointerId); } catch {} go(e); e.preventDefault(); });
+    zc.addEventListener('pointermove', e => { if (drag || e.pointerType === 'mouse') go(e); });
+    zc.addEventListener('pointerup', end); zc.addEventListener('pointercancel', end);
+    zc.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) end(); });
+    zoomEl.addEventListener('click', e => { if (!e.target.closest('.zcard')) closeZoom(); });
+    // Échap ferme d'abord le zoom, pas la fiche
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && !zoomEl.hidden) { e.stopImmediatePropagation(); closeZoom(); } }, true);
+  }
+  const zc = zoomEl.querySelector('.zcard'), img = zc.querySelector('img');
+  zc.dataset.fx = fxOf(card, variant);
+  img.src = src; img.alt = card.name || '';
+  zoomEl.hidden = false;
+  zoomEl.querySelector('.zclose').focus({ preventScroll: true });
+  // Un passage de lumière à l'ouverture, pour montrer les reflets de la carte
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  zoomEl._intro = true; zc.classList.add('live');
+  const t0 = performance.now();
+  const step = now => {
+    if (!zoomEl._intro || zoomEl.hidden) return;
+    const k = Math.min(1, (now - t0) / 1500), b = Math.sin(k * Math.PI);
+    zoomEl._set(.15 + .7 * k, .3 + .35 * b, b * .9);
+    if (k < 1) requestAnimationFrame(step); else { zoomEl._intro = false; zc.classList.remove('live'); zoomEl._set(.5, .5, 0); }
+  };
+  requestAnimationFrame(step);
+}
 async function openCard(id, opts = {}) {
   const sh = $('#sheet'), body = $('#sheetBody');
   sh.hidden = false; document.body.style.overflow = 'hidden';
@@ -997,7 +1098,7 @@ async function openCard(id, opts = {}) {
     const q = [card.name, card.localId && off ? `${card.localId}/${off}` : card.localId].filter(Boolean).join(' ');
     body.innerHTML = `
       <div class="cardhead">
-        ${big ? `<div class="cardimg${variant === 'reverse' || variant === 'holo' ? ' foil' : ''}"><img src="${esc(big)}" alt="${esc(card.name)}"></div>` : '<div></div>'}
+        ${big ? `<div class="cardimg${variant === 'reverse' || variant === 'holo' ? ' foil' : ''}" id="zoomBtn" role="button" tabindex="0" aria-label="Voir la carte en grand, avec ses reflets"><img src="${esc(big)}" alt="${esc(card.name)}"><span class="zbadge" aria-hidden="true">${ic('search')}</span></div>` : '<div></div>'}
         <div>
           <h3 id="sheetTitle">${dexNums[0] && spriteSrc('pkm.sprite', dexNums[0]) ? `<img class="pk tsprite" src="${esc(spriteSrc('pkm.sprite', dexNums[0]))}" alt=""><span class="pkfb" hidden></span>` : ''}${esc(card.name)}</h3>
           <div class="muted">${esc(card.set?.name || '')} · ${esc(card.localId)}${off ? '/' + off : ''}</div>
@@ -1018,6 +1119,7 @@ async function openCard(id, opts = {}) {
         <div class="tpcell"><span>TCGplayer</span><b>${usd(p.usd)}</b></div>
       </div>
       ${p.value == null ? '<p class="small">Pas encore de prix pour cette carte (sortie récente ou pas listée).</p>' : ''}
+      ${card._img || card._price ? `<p class="small srcnote">${[card._img === 'en' ? "Image de la version anglaise : la base de cartes n'a pas encore l'image française." : card._img === 'tcgp' ? "Image TCGplayer (version anglaise) : la base de cartes n'a pas encore d'image pour cette carte." : '', card._price === 'tcgp' ? "Prix TCGplayer (États-Unis, converti en €) : la base de cartes n'a pas encore de prix Cardmarket pour cette carte." : ''].filter(Boolean).join(' ')}</p>` : ''}
       ${pokedexHtml(dexNums, shiny)}
       <h2 class="h">${ic('chart')} Évolution du prix</h2>
       <div id="cchart"></div>
@@ -1044,6 +1146,9 @@ async function openCard(id, opts = {}) {
       if (b[0] === today() && a[0] === daysAgo(1)) el.innerHTML = `Aujourd'hui : ${chgHtml(pct(b[1], a[1]))} (hier ${eur(a[1])})`;
     }).catch(() => {});
     body.querySelectorAll('.vseg [data-v]').forEach(b => b.addEventListener('click', () => { variant = b.dataset.v; render(); }));
+    const zb = body.querySelector('#zoomBtn');
+    zb?.addEventListener('click', () => openZoom(card, variant));
+    zb?.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openZoom(card, variant); } });
     $('#shinyBtn')?.addEventListener('click', () => { shiny = !shiny; render(); });
     const setQty = q => { upsert(card, variant, { qty: Math.max(0, q) }); render(); refreshCurrent(); };
     $('#qm').addEventListener('click', () => setQty(qty - 1));
@@ -1259,7 +1364,7 @@ async function bindPackSection(rerender) {
 let pokSel = null;
 function pocketHtml(e) {
   const t = trendOf(e);
-  const im = e.image ? safeImg(e.image + '/high.webp') : '';
+  const im = imgOf(e, 'high');
   const foil = e.variant === 'reverse' || e.variant === 'holo' ? ' foil' : '';
   const price = `<span class="price ${t == null ? '' : t >= 0 ? 'up' : 'down'}">${t != null ? (t >= 0 ? '▲' : '▼') + ' ' : ''}${eur(e.value)}</span>`;
   return `<button class="pocket${foil}" data-card="${esc(e.id)}"><span class="pimg">${im ? `<img loading="lazy" src="${esc(im)}" alt="${esc(e.name)}">` : ''}${e.qty > 1 ? `<span class="badge">${ownedBadgeImg()}×${e.qty}</span>` : ''}${VAR_LBL[e.variant] ? `<span class="vtag">${VAR_LBL[e.variant]}</span>` : ''}</span><span class="pname">${esc(e.name)}</span>${price}</button>`;
@@ -1339,7 +1444,7 @@ function viewColl() {
   const ref7 = [...S.totals].reverse().find(t => t[0] <= daysAgo(7));
   const p7 = ref7 ? pct(v, ref7[1]) : null;
   const gain = buy ? v - buy : null;
-  const topImgs = entries.filter(e => e.image).sort((a, b) => (b.value || 0) - (a.value || 0)).slice(0, 3).reverse().map(e => safeImg(e.image + '/high.webp')).filter(Boolean);
+  const topImgs = entries.filter(e => e.image).sort((a, b) => (b.value || 0) - (a.value || 0)).slice(0, 3).reverse().map(e => imgOf(e, 'high')).filter(Boolean);
   view.innerHTML = `
     <section class="holo-hero${topImgs.length >= 2 ? ' has-fan' : ''}">${fanHtml(topImgs)}
       <div class="hh-top"><span class="hh-lbl">${ic('coins')} Valeur du classeur</span>${p7 != null ? `<span class="pill ${p7 >= 0 ? 'up' : 'down'}">${ic(p7 >= 0 ? 'up' : 'down')} ${Math.abs(p7).toFixed(1).replace('.', ',')} % sur 7 j</span>` : ''}</div>
@@ -1386,7 +1491,7 @@ function viewColl() {
     box.className = collMode === 'grid' ? 'binder' : 'list';
     box.innerHTML = rows.map(e => {
       const t = trendOf(e);
-      const im = e.image ? safeImg(e.image + (collMode === 'grid' ? '/high.webp' : '/low.webp')) : '';
+      const im = imgOf(e, collMode === 'grid' ? 'high' : 'low');
       const foil = e.variant === 'reverse' || e.variant === 'holo' ? ' foil' : '';
       const price = `<span class="price ${t == null ? '' : t >= 0 ? 'up' : 'down'}">${t != null ? (t >= 0 ? '▲' : '▼') + ' ' : ''}${eur(e.value)}</span>`;
       if (collMode === 'grid') return pocketHtml(e);
@@ -1479,7 +1584,7 @@ const DESIGNS = [
 ];
 let dzSel = 'JP', dzEra = 'all', dzOwn = 'all', dzSort = 'new', dzQ = '', dzMax = 120, designsP = null, designsT = 0;
 const getDesigns = () => { if (!designsP || Date.now() - designsT > 6e5) { designsT = Date.now(); designsP = getJson('history/designs.json'); } return designsP; };
-const tcgImg = u => !u ? '' : /^https:/.test(u) ? u : 'https://assets.tcgdex.net/' + u;
+const tcgImg = u => !u ? '' : /^https:|^tcgp:/.test(u) ? u : 'https://assets.tcgdex.net/' + u;
 async function viewDesigns() {
   $('#title').textContent = 'Designs';
   dzRedraw = null;
