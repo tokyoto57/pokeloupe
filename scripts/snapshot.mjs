@@ -86,7 +86,9 @@ const productsOf = gid => {
   })());
   return tcCache.get(gid);
 };
-async function fbFor(setId, localId) { for (const g of groupsFor(setId)) { const hit = (await productsOf(g)).get(nnum(localId)); if (hit) return hit; } return null; }
+const NO_NUM = new Set(['30th-c', 'cel25cc']);
+async function fbFor(setId, localId) {
+  if (NO_NUM.has(setId)) return null; for (const g of groupsFor(setId)) { const hit = (await productsOf(g)).get(nnum(localId)); if (hit) return hit; } return null; }
 const enSetCache = new Map();
 const enImgs = id => { if (!enSetCache.has(id)) enSetCache.set(id, get('en', '/sets/' + encodeURIComponent(id)).then(d => new Map((d?.cards || []).map(c => [String(c.localId), c.image || '']))).catch(() => new Map())); return enSetCache.get(id); };
 const fbOut = {};
@@ -113,7 +115,7 @@ for (const set of tracked) {
     const row = [id, c?.name || brief?.name || id, c?.rarity || '',
       cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'].map(k => z(cm[k])) : [],
       [tpp('normal'), tpp('holofoil'), tpp('reverse-holofoil') || tpp('reverseHolofoil')]];
-    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row, c?.image || brief?.image || ''];
+    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row, c?.image || brief?.image || '', Object.values(tp || {}).find(v => v?.productId)?.productId || null];
   });
   // Secours TCGplayer : image si ni le français ni l'anglais n'en ont, prix si TCGdex n'en a aucun
   try { if (tcGroups.length && groupsFor(set.id).length) {
@@ -122,10 +124,10 @@ for (const set of tracked) {
       const row = r[4], lid = (set.cards || []).find(x => x.id === r[0])?.localId ?? r[0].slice(set.id.length + 1);
       const noImg = !r[5] && !en?.get(String(lid)), noPrice = !(row[3] || []).some(v => v > 0) && !(row[4] || []).some(v => v > 0);
       if (!noImg && !noPrice) continue;
-      const hit = await fbFor(set.id, lid); if (!hit) continue;
-      const e = fbOut[r[0]] = { p: hit.pid };
-      if (noImg) { e.i = 1; r[5] = 'tcgp:' + hit.pid; }
-      if (noPrice && hit.t) { e.t = hit.t; row[4] = tpArr(hit.t); r[3] ??= row[4][0] || row[4][1] || row[4][2] || null; }
+      // Produit TCGplayer donné par TCGdex : sûr ; sinon recherche par numéro (sauf collections classiques, numérotées comme les cartes d'origine)
+      const exact = r[6], hit = (noPrice || !exact) && !NO_NUM.has(set.id) ? await fbFor(set.id, lid) : null;
+      if (noImg && (exact || hit)) { const e = fbOut[r[0]] ||= { p: exact || hit.pid }; e.i = 1; r[5] = 'tcgp:' + e.p; }
+      if (noPrice && hit?.t) { const e = fbOut[r[0]] ||= { p: hit.pid }; e.t = hit.t; row[4] = tpArr(hit.t); r[3] ??= row[4][0] || row[4][1] || row[4][2] || null; }
     }
   } } catch (e) { console.error('Secours TCGplayer (' + set.id + ') :', e.message); }
   for (const r of res) allRows.push({ set: set.id, setName: set.name, row: r[4], img: r[5] });
@@ -295,6 +297,8 @@ try {
       if (!img || !cm) { const en = await get('en', '/cards/' + encodeURIComponent(b.id)); img ||= en?.image || ''; cm ||= en?.pricing?.cardmarket; tp ||= en?.pricing?.tcgplayer; }
       const z = v => num(v) || 0, tpp = k => z(tp?.[k]?.marketPrice ?? tp?.[k]?.midPrice);
       const row = [b.id, c?.name || b.name, c?.rarity || '', cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg'].map(k => z(cm[k])) : [], [tpp('normal'), tpp('holofoil'), 0]];
+      const tpid = Object.values(tp || {}).find(v => v?.productId)?.productId;
+      if (!img && tpid) { img = 'tcgp:' + tpid; (fbOut[b.id] ||= { p: tpid }).i = 1; }
       // Ni prix ni image dans TCGdex (promos XY surtout) : secours TCGplayer
       if (!img || (!row[3].some(v => v > 0) && !row[4].some(v => v > 0))) {
         const hit = await fbFor(d.id, b.localId);
