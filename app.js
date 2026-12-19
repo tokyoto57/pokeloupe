@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.11.0';
+const APP_VERSION = '3.12.0';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -732,7 +732,7 @@ function tileHtml(c, { owned = 0, miss = false, variant = '' } = {}) {
 
 // ---------- Vues ----------
 const view = $('#view');
-const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, actu: (...a) => viewNews(...a), reglages: viewSettings, designs: (...a) => viewDesigns(...a) };
+const routes = { scan: viewScan, classeur: viewColl, extensions: viewSets, actu: (...a) => viewNews(...a), reglages: viewSettings, designs: (...a) => viewDesigns(...a), pokemon: (...a) => viewPokemon(...a) };
 // Quelques vraies cartes de la dernière extension, pour l'ambiance
 let featuredP = null;
 function featured() {
@@ -749,7 +749,7 @@ function featured() {
 const fanHtml = urls => urls.length ? `<div class="fan" aria-hidden="true">${urls.slice(0, 3).map(u => `<img src="${esc(u)}" alt="" decoding="async">`).join('')}</div>` : '';
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'classeur';
-  const tab = h.startsWith('set-') || h === 'designs' ? 'extensions' : h;
+  const tab = h.startsWith('set-') || h === 'designs' || h === 'pokemon' ? 'extensions' : h;
   document.querySelectorAll('.tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   window.scrollTo(0, 0);
   if (h.startsWith('set-')) return viewSet(h.slice(4));
@@ -1230,8 +1230,8 @@ document.addEventListener('click', e => {
   openCard(t.dataset.card, { variant: t.dataset.variant || '', list });
 });
 // Rafraîchit la vue derrière la fiche (classeur / extension) sans perdre le scroll
-let dzRedraw = null; // vue Designs affichée : redessine la grille après un ajout depuis la fiche
-function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } else if (h === 'designs') dzRedraw?.(); }
+let dzRedraw = null, pkRedraw = null; // vues Designs / Par Pokémon affichées : redessinent la grille après un ajout depuis la fiche
+function refreshCurrent() { const y = scrollY; const h = location.hash.slice(1) || 'classeur'; if (h === 'classeur' || h.startsWith('set-')) { route(); scrollTo(0, y); } else if (h === 'designs') dzRedraw?.(); else if (h === 'pokemon') pkRedraw?.(); }
 
 // --- Classeur ---
 // --- Icônes (SVG maison) ---
@@ -1413,10 +1413,12 @@ async function drawPokemon(box, rows) {
         <div class="pdx-sprite">${d ? spriteHtml('pkm.sprite', d, 88) : `<span class="disc" style="--s:88px;background:var(--card2);color:var(--mute)">?</span>`}</div>
         <div><div class="pdx-name"><b>${esc(d ? d.fr : 'Dresseurs, Énergies et autres')}</b>${d ? ` <span class="small">#${String(d.n).padStart(3, '0')}</span>` : ''}</div>
         ${d ? `<div class="small">${esc(d.genus)}</div><div class="tchips">${typeChips(d)}</div>` : ''}
-        <div class="small" style="margin-top:6px">${qty} carte${qty > 1 ? 's' : ''} · ${eur(val)}</div></div>
+        <div class="small" style="margin-top:6px">${qty} carte${qty > 1 ? 's' : ''} · ${eur(val)}</div>
+        ${d ? `<a class="btn sm" href="#pokemon" id="pokAll" style="margin-top:8px;display:inline-flex">Toutes ses cartes</a>` : ''}</div>
       </div>
       <div class="binder" style="margin-top:12px">${list.sort((a, b) => (b.value || 0) - (a.value || 0)).map(pocketHtml).join('')}</div>`;
     $('#pokBack').addEventListener('click', () => { pokSel = null; drawPokemon(box, rows); });
+    $('#pokAll')?.addEventListener('click', () => { pkQ = d.fr; pkOwn = 'all'; pkMax = 120; });
     return;
   }
   pokSel = null;
@@ -1534,7 +1536,7 @@ let setQ = '', setMode = 'list';
 async function viewSets() {
   $('#title').textContent = 'Extensions';
   view.innerHTML = `<div class="seg" id="setModeSeg" role="group" aria-label="Affichage"><button type="button" data-m="list" aria-pressed="${setMode === 'list'}">${ic('layers')} Toutes</button><button type="button" data-m="rank" aria-pressed="${setMode === 'rank'}">${ic('spark')} Meilleur booster</button></div>
-    <div id="setListBox"${setMode === 'rank' ? ' hidden' : ''}><a class="set dzlink" href="#designs" style="margin-top:12px"><span class="lgbox"><span class="lgph">${ic('spark')}</span></span><span><span class="nm">Chercher par design</span><span class="small" style="display:block">Caractères japonais, illustrations, gold, full art…</span></span><span class="pct">${ic('back', 'flip')}</span></a><label class="search" style="margin-top:12px">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div></div>
+    <div id="setListBox"${setMode === 'rank' ? ' hidden' : ''}><a class="set dzlink" href="#designs" style="margin-top:12px"><span class="lgbox"><span class="lgph">${ic('spark')}</span></span><span><span class="nm">Chercher par design</span><span class="small" style="display:block">Caractères japonais, illustrations, gold, full art…</span></span><span class="pct">${ic('back', 'flip')}</span></a><a class="set dzlink" href="#pokemon" style="margin-top:8px"><span class="lgbox"><span class="lgph">${ic('paw')}</span></span><span><span class="nm">Chercher par Pokémon</span><span class="small" style="display:block">Toutes ses cartes, de toutes les extensions, en ajout rapide</span></span><span class="pct">${ic('back', 'flip')}</span></a><label class="search" style="margin-top:12px">${ic('search')}<input type="search" id="sq" placeholder="Règne Delta, 30ᵉ Anniversaire, 151…" value="${esc(setQ)}" aria-label="Chercher une extension"></label><div id="slist" class="list" style="margin-top:12px"><p class="empty"><span class="spin"></span> Chargement des extensions…</p></div></div>
     <div id="setRankBox"${setMode === 'list' ? ' hidden' : ''}></div>`;
   let sets;
   try { sets = await getSets(); } catch { $('#slist').innerHTML = '<p class="empty">Impossible de charger les extensions (connexion ?).</p>'; return; }
@@ -1730,6 +1732,127 @@ async function viewDesigns() {
   $('#dzQ').addEventListener('input', e => { dzQ = e.target.value; dzMax = 120; draw(); });
   draw();
   $('#dzSeg [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+// --- Extensions : toutes les cartes d'un Pokémon, de toutes les extensions, avec ajout rapide ---
+let pkQ = '', pkOwn = 'all', pkMax = 120;
+const setOfId = id => id.slice(0, id.lastIndexOf('-'));
+async function cardsNamed(q) {
+  const out = [];
+  for (let page = 1; page <= 8; page++) {
+    const l = await api(`/cards?name=${encodeURIComponent(q)}&pagination:page=${page}&pagination:itemsPerPage=100`, 24) || [];
+    out.push(...l); if (l.length < 100) break;
+  }
+  return out;
+}
+async function viewPokemon() {
+  $('#title').textContent = 'Par Pokémon';
+  pkRedraw = null;
+  DEX = DEX || await getDex();
+  const names = (DEX?.species || []).map(x => x?.[0]).filter(Boolean);
+  view.innerHTML = `<a href="#extensions" class="backlink">${ic('back')} Toutes les extensions</a>
+    <form id="pkForm" class="dzbar" autocomplete="off"><label class="search">${ic('search')}<input type="search" id="pkQ" list="pkList" placeholder="Dracaufeu, Évoli…" value="${esc(pkQ)}" aria-label="Nom du Pokémon" enterkeyhint="search"></label><button type="submit" class="main">Chercher</button></form>
+    <datalist id="pkList">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div id="pkBox">${pkQ ? '' : `<p class="empty">Tape le nom d'un Pokémon : toutes ses cartes, de toutes les extensions, s'affichent ici. Active « Ajout rapide » pour les ajouter d'un toucher.</p>`}</div>`;
+  let curQ = null;
+  const go = v => { v = v.trim(); if (!v || v === curQ) return; pkQ = v; pkOwn = 'all'; pkMax = 120; run(); };
+  const run = async () => {
+    const box = $('#pkBox'); if (!box || !pkQ) return;
+    curQ = pkQ;
+    const k = normName(pkQ);
+    if (k.length < 3) { box.innerHTML = '<p class="empty">Tape au moins 3 lettres.</p>'; return; }
+    box.innerHTML = '<p class="empty"><span class="spin"></span> Recherche de toutes ses cartes…</p>';
+    let list, sets;
+    try { [list, sets] = await Promise.all([cardsNamed(pkQ), getSets()]); } catch { box.innerHTML = '<p class="empty">Impossible de joindre la base de cartes (connexion ?).</p>'; return; }
+    if ($('#pkBox') !== box) return;
+    const fb = await getFallback();
+    const rank = new Map(sets.map((x, i) => [x.id, i])), sname = new Map(sets.map(x => [x.id, x.name]));
+    // Le nom du Pokémon en mot entier : « Mew » ne ramène pas Mewtwo, « Dracaufeu » ramène Méga-Dracaufeu X-ex
+    const rx = new RegExp('(^| )' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)');
+    const cards = [...new Map(list.filter(c => { const sid = setOfId(c.id); return !isPocket(sid) && rank.has(sid) && rx.test(normName(c.name)); })
+      .map(c => [c.id, { ...c, set: setOfId(c.id), image: c.image || (fb[c.id]?.f ? 'ppd:' + fb[c.id].f : fb[c.id]?.p ? 'tcgp:' + fb[c.id].p : '') }])).values()]
+      .sort((a, b) => rank.get(a.set) - rank.get(b.set) || String(a.localId).localeCompare(String(b.localId), 'fr', { numeric: true }));
+    if (!cards.length) { box.innerHTML = `<p class="empty">Aucune carte trouvée pour « ${esc(pkQ)} ». Vérifie l'orthographe (nom français du Pokémon).</p>`; return; }
+    const dn = (DEX?.species || []).findIndex(x => x && normName(x[0]) === k), d = dn > 0 ? dexInfo(dn) : null;
+    if (d && hasSprites('pkm.sprite')) await ensureSprites('pkm.sprite', [d.n]).catch(() => {});
+    const nsets = new Set(cards.map(c => c.set)).size;
+    box.innerHTML = `${d ? `<div class="pdx panel" style="margin-top:12px"><div class="pdx-sprite">${spriteHtml('pkm.sprite', d, 72)}</div><div><div class="pdx-name"><b>${esc(d.fr)}</b> <span class="small">#${String(d.n).padStart(3, '0')}</span></div><div class="small">${esc(d.genus)}</div><div class="tchips">${typeChips(d)}</div></div></div>` : ''}
+      <p class="small dzsum" id="pkSum"></p>
+      <div class="seg seg-s dzfit" id="pkOwnSeg" role="group" aria-label="Filtre"></div>
+      <div class="qa-bar">
+        <button type="button" id="qaBtn" class="${quickAdd ? 'main' : ''}" aria-pressed="${quickAdd}">${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}</button>
+        <div class="seg qa-vars" id="qaVars" role="group" aria-label="Version ajoutée"${quickAdd ? '' : ' hidden'}>${[['normal', 'Normale'], ['reverse', 'Reverse'], ['holo', 'Holo']].map(([v, l]) => `<button type="button" data-qv="${v}" aria-pressed="${quickVar === v}">${l}</button>`).join('')}</div>
+        <p class="small qa-help"${quickAdd ? '' : ' hidden'}>Touche une carte pour en ajouter un exemplaire, « − » pour en retirer un, appui long pour ouvrir sa fiche. Si la version choisie n'existe pas pour une carte, c'est sa version normale, ou celle qui existe, qui est ajoutée.</p>
+      </div>
+      <div class="grid${quickAdd ? ' quick' : ''}" id="pkGrid" style="margin-top:12px"></div><div id="pkMore"></div>`;
+    const head = () => {
+      const own = ownedIds(), have = cards.filter(c => own.get(c.id)).length;
+      $('#pkSum').innerHTML = `<b>${cards.length}</b> carte${cards.length > 1 ? 's' : ''} dans ${nsets} extension${nsets > 1 ? 's' : ''} · tu en as <b>${have}</b>`;
+      $('#pkOwnSeg').innerHTML = [['all', 'Toutes', cards.length], ['have', "J'ai", have], ['miss', 'Il me manque', cards.length - have]].map(([kk, l, n]) => `<button type="button" data-own="${kk}" aria-pressed="${pkOwn === kk}">${l} <span class="cnt">${n}</span></button>`).join('');
+    };
+    const tile = (c, own) => { const n = own.get(c.id) || 0; return tileHtml(c, { owned: n, miss: !n }).replace('</button>', quickAdd && n ? '<span class="qminus" data-minus="1" role="button" aria-label="Retirer un exemplaire">−</span></button>' : '</button>'); };
+    const draw = () => {
+      if (!$('#pkGrid')) return;
+      head();
+      const own = ownedIds();
+      const l = pkOwn === 'have' ? cards.filter(c => own.get(c.id)) : pkOwn === 'miss' ? cards.filter(c => !own.get(c.id)) : cards;
+      let html = '', last = null;
+      for (const c of l.slice(0, pkMax)) {
+        if (c.set !== last) { last = c.set; html += `<div class="gsep"><span>${esc(sname.get(c.set) || c.set)}</span><span>${esc(c.set.toUpperCase())}</span></div>`; }
+        html += tile(c, own);
+      }
+      $('#pkGrid').innerHTML = html || `<p class="empty" style="grid-column:1/-1">${pkOwn === 'have' ? "Tu n'en as encore aucune." : 'Tu les as toutes !'}</p>`;
+      $('#pkMore').innerHTML = l.length > pkMax ? `<button type="button" class="sm" id="pkMoreBtn" style="width:100%;margin-top:12px">Voir les ${l.length - pkMax} suivantes</button>` : '';
+      $('#pkMoreBtn')?.addEventListener('click', () => { pkMax += 120; draw(); });
+    };
+    pkRedraw = draw;
+    const quick = async (el, delta) => {
+      const cid = el.dataset.card;
+      el.classList.add('busy');
+      let card; try { card = await getCard(cid); } catch {}
+      el.classList.remove('busy');
+      if (!card) { toast('Carte indisponible (hors ligne ?)'); return; }
+      const vars = cardVars(card), known = vars.filter(([, , kk]) => kk).map(([v]) => v);
+      let v = SINGLE_FINISH.test(card.set?.id || cid) ? 'normal' : known.includes(quickVar) ? quickVar : known.includes('normal') ? 'normal' : (known[0] || 'normal');
+      if (delta < 0) { const mine = Object.values(S.coll).filter(e => e.id === cid); const e = mine.find(e => e.variant === v) || mine[0]; if (!e) return; v = e.variant; }
+      upsert(card, v, { qty: Math.max(0, (S.coll[ownedKey(cid, v)]?.qty || 0) + delta) });
+      head();
+      const c = cards.find(x => x.id === cid); if (!c || !el.isConnected) return;
+      const tmp = document.createElement('div'); tmp.innerHTML = tile(c, ownedIds()); const nt = tmp.firstElementChild;
+      nt.classList.add(delta > 0 ? 'pop' : 'unpop'); el.replaceWith(nt);
+      const lbl = (vars.find(([x]) => x === v) || [, ''])[1];
+      toast(`${delta > 0 ? '+1' : '−1'} ${card.name}${known.length > 1 ? ' · ' + lbl : ''}`);
+    };
+    const grid = $('#pkGrid');
+    let lpTimer = null, lpFired = false;
+    grid.addEventListener('pointerdown', e => {
+      if (!quickAdd) return; const t = e.target.closest('[data-card]'); if (!t || e.target.closest('[data-minus]')) return;
+      lpFired = false; clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => { lpFired = true; const ids = [...grid.querySelectorAll('[data-card]')].map(x => x.dataset.card); openCard(t.dataset.card, { list: ids }); }, 550);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => grid.addEventListener(ev, () => clearTimeout(lpTimer)));
+    grid.addEventListener('contextmenu', e => { if (quickAdd) e.preventDefault(); });
+    grid.addEventListener('click', e => {
+      if (!quickAdd) return;
+      const t = e.target.closest('[data-card]'); if (!t) return;
+      e.preventDefault(); e.stopPropagation();
+      if (lpFired) { lpFired = false; return; }
+      quick(t, e.target.closest('[data-minus]') ? -1 : 1);
+    });
+    $('#qaBtn').addEventListener('click', () => {
+      quickAdd = !quickAdd;
+      const b = $('#qaBtn'); b.classList.toggle('main', quickAdd); b.setAttribute('aria-pressed', quickAdd); b.innerHTML = `${ic('plus')} Ajout rapide${quickAdd ? ' : activé' : ''}`;
+      $('#qaVars').hidden = !quickAdd; view.querySelector('.qa-help').hidden = !quickAdd;
+      grid.classList.toggle('quick', quickAdd); draw();
+    });
+    view.querySelectorAll('[data-qv]').forEach(b => b.addEventListener('click', () => { quickVar = b.dataset.qv; view.querySelectorAll('[data-qv]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+    $('#pkOwnSeg').addEventListener('click', e => { const b = e.target.closest('[data-own]'); if (b) { pkOwn = b.dataset.own; pkMax = 120; draw(); } });
+    draw();
+  };
+  $('#pkForm').addEventListener('submit', e => { e.preventDefault(); $('#pkQ').blur(); go($('#pkQ').value); });
+  // Choisir un nom dans la liste lance la recherche directement
+  $('#pkQ').addEventListener('change', e => { if (names.includes(e.target.value.trim())) go(e.target.value); });
+  if (pkQ) run();
 }
 
 // ---------- Valeur de l'extension et rentabilité d'un booster ----------
