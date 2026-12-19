@@ -1,14 +1,26 @@
-// Diagnostic ponctuel (à supprimer ensuite) : champs de prix renvoyés par TCGdex pour quelques cartes
-const API = 'https://api.tcgdex.net/v2';
-const HDR = { headers: { 'User-Agent': 'PokeLoupe-diagnostic (personal collection app)' } };
-const get = async (l, p) => { try { const r = await fetch(`${API}/${l}${p}`, HDR); return r.ok ? await r.json() : null; } catch { return null; } };
-const ids = ['me02.5-265', 'me02.5-120', 'me03-001', 'sv03.5-199', 'sv08.5-161', 'mep-104', 'mep-117', '30th-157', '30th-c-001', 'xy7-43', 'sma-SV49', 'swsh12.5gg-GG69', 'sv10-001'];
-for (const id of ids) {
-  for (const l of ['fr', 'en']) {
-    const c = await get(l, '/cards/' + encodeURIComponent(id));
-    const cm = c?.pricing?.cardmarket, tp = c?.pricing?.tcgplayer;
-    console.log(`${id} [${l}] ${c ? c.name : '404'} | rareté ${c?.rarity || '-'} | variants ${JSON.stringify(c?.variants || {})} | image ${c?.image ? 'oui' : 'non'}`);
-    console.log(`   cardmarket: ${cm ? JSON.stringify(cm) : 'aucun'}`);
-    console.log(`   tcgplayer: ${tp ? JSON.stringify(tp).slice(0, 400) : 'aucun'}`);
+// Diagnostic ponctuel (à supprimer ensuite) : images TCGplayer et données publiques tcgcsv.com (prix TCGplayer)
+const UA = { headers: { 'User-Agent': 'PokeLoupe-diagnostic (personal collection app)' } };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 1) Images TCGplayer à partir de l'identifiant produit fourni par TCGdex
+for (const pid of [713289, 714372, 676077]) for (const sz of ['200w', '400w', 'in_1000x1000']) {
+  const u = `https://tcgplayer-cdn.tcgplayer.com/product/${pid}_${sz}.jpg`;
+  try { const r = await fetch(u, UA); const b = await r.arrayBuffer(); console.log(`IMG ${u} → ${r.status} ${r.headers.get('content-type')} ${b.byteLength} o, cors ${r.headers.get('access-control-allow-origin')}`); } catch (e) { console.log(`IMG ${u} → erreur ${e.message}`); }
+}
+// 2) tcgcsv : groupes Pokémon (catégorie 3)
+const j = async u => { try { const r = await fetch(u, UA); console.log(`GET ${u} → ${r.status} cors=${r.headers.get('access-control-allow-origin')}`); return r.ok ? await r.json() : null; } catch (e) { console.log(`GET ${u} → ${e.message}`); return null; } };
+const groups = (await j('https://tcgcsv.com/tcgplayer/3/groups'))?.results || [];
+console.log(`${groups.length} groupes Pokémon`);
+const pick = groups.filter(g => /promo|shiny vault|gallery|galarian|classic|30th|celebration|mega evolution|^me[: ]|generations|radiant|energ|mcdonald|trainer kit/i.test(g.name));
+console.log(pick.map(g => `${g.groupId}=${g.name} [${g.abbreviation}]`).join(' ; '));
+console.log('Derniers groupes : ' + groups.slice().sort((a, b) => (b.publishedOn || '').localeCompare(a.publishedOn || '')).slice(0, 25).map(g => `${g.groupId}=${g.name} [${g.abbreviation}] ${String(g.publishedOn).slice(0, 10)}`).join(' ; '));
+const num = p => (p.extendedData || []).find(x => x.name === 'Number')?.value;
+for (const rx of [/^XY Promos$/i, /Mega Evolution Promo|^ME[: ].*Promo/i, /Shiny Vault/i, /Generations/i]) {
+  for (const g of groups.filter(g => rx.test(g.name)).slice(0, 2)) {
+    await sleep(300);
+    const prods = (await j(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`))?.results || [];
+    const prices = (await j(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/prices`))?.results || [];
+    const pr = new Map(); for (const p of prices) (pr.get(p.productId) || pr.set(p.productId, []).get(p.productId)).push(`${p.subTypeName}:${p.marketPrice ?? p.midPrice}`);
+    const sample = prods.filter(p => /^M |Mega|Kyogre|Charizard|Diancie|Mewtwo/i.test(p.name)).slice(0, 12);
+    console.log(`== ${g.name} (${prods.length} produits) : ` + sample.map(p => `${p.productId} "${p.name}" n°${num(p)} img=${p.imageUrl ? 'oui' : 'non'} prix=${(pr.get(p.productId) || []).join('/')}`).join(' | '));
   }
 }
