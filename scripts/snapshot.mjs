@@ -94,6 +94,93 @@ const enImgs = id => { if (!enSetCache.has(id)) enSetCache.set(id, get('en', '/s
 const fbOut = {};
 const tpArr = t => [t?.n?.[0] || t?.n?.[1] || 0, t?.h?.[0] || t?.h?.[1] || 0, t?.r?.[0] || t?.r?.[1] || 0];
 console.log(`Secours TCGplayer : ${tcGroups.length} groupes.`);
+let fbPrev = {};
+try { fbPrev = JSON.parse(await fs.readFile('history/fallback.json', 'utf8')); } catch {}
+const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 2;
+const ckey = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// 1c) Cardmarket : guide des prix et catalogue publiés par Cardmarket (fichiers complets, lus une fois par jour).
+// Sert aux cartes que TCGdex ne relie pas à Cardmarket : même extension Cardmarket que leurs voisines, même nom et mêmes attaques.
+const CMF = 'https://downloads.s3.cardmarket.com/productCatalog';
+const cmGuide = new Map(), cmByExp = new Map(), cmProd = new Map();
+try {
+  const pg = await jget(CMF + '/priceGuide/price_guide_6.json');
+  for (const g of pg?.priceGuides || []) cmGuide.set(g.idProduct, g);
+  const ps = await jget(CMF + '/productList/products_singles_6.json');
+  for (const x of ps?.products || []) {
+    const m = String(x.name).match(/^(.*?)\s*\[(.*)\]/);
+    const e = { id: x.idProduct, exp: x.idExpansion, base: ckey(m ? m[1] : x.name), atk: m ? m[2].split('|').map(ckey).filter(Boolean).sort().join(',') : '' };
+    cmProd.set(x.idProduct, e);
+    if (!cmByExp.has(e.exp)) cmByExp.set(e.exp, []); cmByExp.get(e.exp).push(e);
+  }
+  console.log(`Cardmarket : ${cmGuide.size} prix, ${cmProd.size} cartes au catalogue.`);
+} catch (e) { console.error('Guide des prix Cardmarket indisponible :', e.message); }
+// Extensions Cardmarket de chaque extension TCGdex, d'après les cartes que TCGdex relie déjà (gardé d'un jour à l'autre)
+const cmExp = new Map(Object.entries(fbPrev.exp || {}).map(([k, v]) => [k, new Map(v.map(x => [x, 1]))]));
+const noteExp = (setId, idProduct) => { const pr = cmProd.get(idProduct); if (!pr) return; const m = cmExp.get(setId) || new Map(); m.set(pr.exp, (m.get(pr.exp) || 0) + 1); cmExp.set(setId, m); };
+const cmUsed = new Map(); // setId -> produits déjà pris
+const cmVals = g => [g.avg, g.low, g.trend, g.avg1, g.avg7, g.avg30].map(v => num(v) || 0);
+async function cmFor(setId, cardId) {
+  const exps = [...(cmExp.get(setId) || new Map()).entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+  if (!exps.length || !cmGuide.size) return null;
+  const en = await get('en', '/cards/' + encodeURIComponent(cardId)); if (!en?.name) return null;
+  const base = ckey(en.name), atk = [...(en.abilities || []), ...(en.attacks || [])].map(a => ckey(a.name)).filter(Boolean).sort().join(',');
+  const used = cmUsed.get(setId) || new Set();
+  for (const x of exps) {
+    let c = (cmByExp.get(x) || []).filter(e => e.base === base && !used.has(e.id));
+    if (c.length > 1 && atk) { const f = c.filter(e => e.atk === atk); if (f.length) c = f; }
+    c.sort((a, b) => a.id - b.id);
+    for (const e of c) { const g = cmGuide.get(e.id); if (g && cmVals(g).some(Boolean)) { used.add(e.id); cmUsed.set(setId, used); return { id: e.id, v: cmVals(g) }; } }
+  }
+  return null;
+}
+const cmRow = v => [v[4], v[5], v[3], v[2], v[0], 0, 0, 0, 0, 0]; // ordre des colonnes de stats.json : avg7, avg30, avg1, trend, avg…
+
+// 1d) Scans français de Poképédia pour les cartes que TCGdex n'a pas en image française (recherchés une fois par semaine)
+const PPD = 'https://www.pokepedia.fr/api.php';
+const ppq = params => jget(PPD + '?' + new URLSearchParams({ format: 'json', ...params }));
+const ppImg = new Map(Object.entries(fbPrev.cards || {}).filter(([, e]) => e.f).map(([k, e]) => [k, e.f]));
+if (weekly) {
+  try {
+    const cats = []; let cont = {};
+    do { const d = await ppq({ action: 'query', list: 'allcategories', acprefix: 'Scan de carte de', aclimit: '500', ...cont }); cats.push(...(d?.query?.allcategories || []).map(c => c['*'].replace(/^Scan de carte de /, ''))); cont = d?.continue || null; } while (cont);
+    const PP_FIX = { mep: 'Promo ME', svp: 'Promo SV', swshp: 'Promo SWSH', smp: 'Promo SM', xyp: 'Promo XY', hgssp: 'Promo HGSS', dpp: 'Promo DP', np: 'Promo Nintendo', basep: 'Promo Wizards',
+      bwp: 'Promo BW', mee: 'Méga-Évolution Énergie de base', '2022swsh': 'Combat Express (2022)', '2023sv': 'Combat Express (2023)', '2018sm-fr': "Collection McDonald's 2018 (France)",
+      '2019sm-fr': "Collection McDonald's 2019 (France)", hgss1: 'HeartGold SoulSilver', dp4: 'Diamant & Perle Duels au sommet' };
+    const SKIP = new Set(['30th-c', 'cel25cc']); // collections classiques : scans rangés sous la carte d'origine
+    const strip = x => ckey(String(x || '').replace(/galerie de dresseurs|galerie galaroise|coffre [ée]tincelant/gi, '')
+      .replace(/^(soleil et lune|[ée]p[ée]e et bouclier|[ée]carlate et violet|noir (et|&) blanc|diamant (et|&) perle|m[ée]ga-[ée]volution|platine|hs|xy|ex) /i, ''));
+    const catFor = d => {
+      if (PP_FIX[d.id]) return cats.includes(PP_FIX[d.id]) ? PP_FIX[d.id] : null;
+      const exact = cats.find(c => ckey(c) === ckey(d.name)); if (exact) return exact;
+      const k = strip(d.name); if (!k) return null;
+      const hits = cats.filter(c => strip(c) === k); return hits.length === 1 ? hits[0] : null;
+    };
+    let nf = 0, ns = 0;
+    for (const d of details) {
+      if (!d || d.serie?.id === 'tcgp' || SKIP.has(d.id)) continue;
+      const miss = (d.cards || []).filter(c => !c.image); if (!miss.length) continue;
+      const cat = catFor(d); if (!cat) continue;
+      const files = new Map(); let c2 = {};
+      do {
+        const r = await ppq({ action: 'query', generator: 'categorymembers', gcmtitle: 'Catégorie:Scan de carte de ' + cat, gcmtype: 'file', gcmlimit: '500', prop: 'imageinfo', iiprop: 'url', ...c2 });
+        for (const pg of Object.values(r?.query?.pages || {})) {
+          const t = String(pg.title || '').replace(/^Fichier:Carte /, '').replace(/\.(png|jpe?g|webp)$/i, '');
+          if (!t.startsWith(cat + ' ')) continue;
+          const tok = t.slice(cat.length + 1); if (/[\s(]/.test(tok)) continue; // versions tamponnées (Pokémon Center, Pack Récompense…)
+          const u = pg.imageinfo?.[0]?.url || ''; const path = u.replace(/^https:\/\/www\.pokepedia\.fr\/images\//, '');
+          if (path && path !== u) files.set(nnum(tok), path);
+        }
+        c2 = r?.continue || null;
+        await sleep(300);
+      } while (c2);
+      let n = 0; for (const c of miss) { const f = files.get(nnum(c.localId)); if (f) { ppImg.set(c.id, f); n++; } }
+      if (n) { nf += n; ns++; }
+    }
+    console.log(`Poképédia : ${nf} scans français trouvés dans ${ns} extensions.`);
+  } catch (e) { console.error('Poképédia indisponible :', e.message); }
+}
 
 // 2) Prix de chaque carte
 let priced = 0, cards = 0;
@@ -115,21 +202,30 @@ for (const set of tracked) {
     const row = [id, c?.name || brief?.name || id, c?.rarity || '',
       cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg', 'avg7-holo', 'avg30-holo', 'avg1-holo', 'trend-holo', 'avg-holo'].map(k => z(cm[k])) : [],
       [tpp('normal'), tpp('holofoil'), tpp('reverse-holofoil') || tpp('reverseHolofoil')]];
-    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row, c?.image || brief?.image || '', Object.values(tp || {}).find(v => v?.productId)?.productId || null];
+    return [id, pick(cm, ''), pick(cm, '-holo'), num(tv?.marketPrice) ?? num(tv?.midPrice), row, c?.image || brief?.image || '', Object.values(tp || {}).find(v => v?.productId)?.productId || null, cm?.idProduct || null];
   });
-  // Secours TCGplayer : image si ni le français ni l'anglais n'en ont, prix si TCGdex n'en a aucun
-  try { if (tcGroups.length && groupsFor(set.id).length) {
-    const en = res.some(r => !r[5]) ? await enImgs(set.id) : null;
+  // Trous de TCGdex. Image : scan français (Poképédia), sinon anglaise (TCGdex), sinon TCGplayer.
+  // Prix : Cardmarket (guide des prix public), sinon TCGplayer en dernier recours.
+  try {
+    for (const r of res) { if (r[7]) { noteExp(set.id, r[7]); (cmUsed.get(set.id) || cmUsed.set(set.id, new Set()).get(set.id)).add(r[7]); } }
+    const en = res.some(r => !r[5] && !ppImg.has(r[0])) ? await enImgs(set.id) : null;
     for (const r of res) {
       const row = r[4], lid = (set.cards || []).find(x => x.id === r[0])?.localId ?? r[0].slice(set.id.length + 1);
-      const noImg = !r[5] && !en?.get(String(lid)), noPrice = !(row[3] || []).some(v => v > 0) && !(row[4] || []).some(v => v > 0);
-      if (!noImg && !noPrice) continue;
+      const noCm = !(row[3] || []).some(v => v > 0);
+      if (!r[5] && ppImg.has(r[0])) { (fbOut[r[0]] ||= {}).f = ppImg.get(r[0]); r[5] = 'ppd:' + ppImg.get(r[0]); }
+      const noImg = !r[5] && !en?.get(String(lid));
+      if (noCm) {
+        const m = await cmFor(set.id, r[0]);
+        if (m) { const e = fbOut[r[0]] ||= {}; e.c = m.v; e.m = m.id; row[3] = cmRow(m.v); r[1] = num(m.v[3]) ?? num(m.v[4]) ?? num(m.v[5]) ?? num(m.v[2]); }
+      }
+      const noPrice = !(row[3] || []).some(v => v > 0) && !(row[4] || []).some(v => v > 0);
+      if ((!noImg && !noPrice) || !tcGroups.length) continue;
       // Produit TCGplayer donné par TCGdex : sûr ; sinon recherche par numéro (sauf collections classiques, numérotées comme les cartes d'origine)
       const exact = r[6], hit = (noPrice || !exact) && !NO_NUM.has(set.id) ? await fbFor(set.id, lid) : null;
-      if (noImg && (exact || hit)) { const e = fbOut[r[0]] ||= { p: exact || hit.pid }; e.i = 1; r[5] = 'tcgp:' + e.p; }
-      if (noPrice && hit?.t) { const e = fbOut[r[0]] ||= { p: hit.pid }; e.t = hit.t; row[4] = tpArr(hit.t); r[3] ??= row[4][0] || row[4][1] || row[4][2] || null; }
+      if (noImg && (exact || hit)) { const e = fbOut[r[0]] ||= {}; e.p = exact || hit.pid; e.i = 1; r[5] = 'tcgp:' + e.p; }
+      if (noPrice && hit?.t) { const e = fbOut[r[0]] ||= {}; e.p ||= hit.pid; e.t = hit.t; row[4] = tpArr(hit.t); r[3] ??= row[4][0] || row[4][1] || row[4][2] || null; }
     }
-  } } catch (e) { console.error('Secours TCGplayer (' + set.id + ') :', e.message); }
+  } catch (e) { console.error('Secours (' + set.id + ') :', e.message); }
   for (const r of res) allRows.push({ set: set.id, setName: set.name, row: r[4], img: r[5] });
   // Valeurs de toutes les cartes de l'extension (écrasées à chaque relevé)
   await fs.mkdir(path.join('history', set.id), { recursive: true });
@@ -161,45 +257,44 @@ for (const set of tracked) {
   await fs.writeFile(file, JSON.stringify(data));
 }
 
-// 2b) Secours TCGplayer pour les autres extensions : images manquantes partout, et chaque semaine les prix absents de TCGdex
-//     dans les promos et collections spéciales (Coffres étincelants, galeries…)
+// 2b) Les autres extensions : images manquantes (Poképédia, sinon anglais, sinon TCGplayer), et chaque semaine les prix
+//     absents de TCGdex dans les promos et collections spéciales (Coffres étincelants, galeries…) : Cardmarket, sinon TCGplayer
 try {
-  if (tcGroups.length) {
-    const trackedIds = new Set(tracked.map(d => d.id));
-    let prev = {};
-    try { prev = JSON.parse(await fs.readFile('history/fallback.json', 'utf8')); } catch {}
-    for (const d of details) {
-      if (!d || trackedIds.has(d.id) || d.serie?.id === 'tcgp' || !groupsFor(d.id).length) continue;
-      const miss = (d.cards || []).filter(c => !c.image); if (!miss.length) continue;
-      const en = await enImgs(d.id);
-      for (const c of miss) { if (en.get(String(c.localId))) continue; const hit = await fbFor(d.id, c.localId); if (hit) (fbOut[c.id] ||= { p: hit.pid }).i = 1; }
-    }
-    const EXTRA = ['sma', 'swsh4.5sv', 'swsh12.5gg', 'swsh9tg', 'swsh10tg', 'swsh11tg', 'swsh12tg', 'cel25cc', 'xyp', 'smp', 'swshp', 'svp', 'g1', 'sm7.5', 'sm3.5', 'det1', 'xya', 'dpp', 'np', 'basep', 'hgssp', 'bwp'];
-    const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-    let checked = prev.checked || '';
-    if (!checked || checked < weekAgo) {
-      let n = 0;
-      for (const id of EXTRA) {
-        const d = details.find(x => x?.id === id); if (!d || trackedIds.has(id) || !groupsFor(id).length) continue;
-        await pool((d.cards || []).map(c => c.id), 8, async cid => {
-          const c = await get(lang, '/cards/' + encodeURIComponent(cid));
-          if (!c || c.pricing?.cardmarket || c.pricing?.tcgplayer) return;
-          const hit = await fbFor(id, c.localId); if (hit?.t) { (fbOut[cid] ||= { p: hit.pid }).t = hit.t; n++; }
-        });
-      }
-      checked = today;
-      console.log(`Secours : vérification hebdomadaire des prix, ${n} cartes sans prix dans TCGdex retrouvées chez TCGplayer.`);
-    } else {
-      // Entre deux vérifications : mêmes cartes, prix TCGplayer du jour
-      for (const [cid, e] of Object.entries(prev.cards || {})) {
-        if (!e.t || fbOut[cid]?.t) continue;
-        const sid = EXTRA.find(x => cid.startsWith(x + '-')); if (!sid) continue;
-        const hit = await fbFor(sid, cid.slice(sid.length + 1)); if (hit?.t) (fbOut[cid] ||= { p: hit.pid }).t = hit.t;
-      }
-    }
-    globalThis.__fbChecked = checked;
+  const trackedIds = new Set(tracked.map(d => d.id));
+  for (const d of details) {
+    if (!d || trackedIds.has(d.id) || d.serie?.id === 'tcgp') continue;
+    const miss = (d.cards || []).filter(c => !c.image); if (!miss.length) continue;
+    for (const c of miss) if (ppImg.has(c.id)) (fbOut[c.id] ||= {}).f = ppImg.get(c.id);
+    const left = miss.filter(c => !ppImg.has(c.id));
+    if (!left.length || !tcGroups.length || !groupsFor(d.id).length) continue;
+    const en = await enImgs(d.id);
+    for (const c of left) { if (en.get(String(c.localId))) continue; const hit = await fbFor(d.id, c.localId); if (hit) { const e = fbOut[c.id] ||= {}; e.p = hit.pid; e.i = 1; } }
   }
-} catch (e) { console.error('Secours TCGplayer non calculé :', e.message); }
+  const EXTRA = ['sma', 'swsh4.5sv', 'swsh12.5gg', 'swsh9tg', 'swsh10tg', 'swsh11tg', 'swsh12tg', 'cel25cc', 'xyp', 'smp', 'swshp', 'svp', 'g1', 'sm7.5', 'sm3.5', 'det1', 'xya', 'dpp', 'np', 'basep', 'hgssp', 'bwp'];
+  if (weekly) {
+    let nc = 0, nt = 0;
+    for (const id of EXTRA) {
+      const d = details.find(x => x?.id === id); if (!d || trackedIds.has(id)) continue;
+      const all = await pool((d.cards || []).map(c => c.id), 8, cid => get(lang, '/cards/' + encodeURIComponent(cid)));
+      for (const c of all) { const ip = c?.pricing?.cardmarket?.idProduct; if (ip) { noteExp(id, ip); (cmUsed.get(id) || cmUsed.set(id, new Set()).get(id)).add(ip); } }
+      for (const c of all) {
+        if (!c || c.pricing?.cardmarket || c.pricing?.tcgplayer) continue;
+        const m = await cmFor(id, c.id);
+        if (m) { const e = fbOut[c.id] ||= {}; e.c = m.v; e.m = m.id; nc++; continue; }
+        if (!tcGroups.length) continue;
+        const hit = await fbFor(id, c.localId); if (hit?.t) { const e = fbOut[c.id] ||= {}; e.p ||= hit.pid; e.t = hit.t; nt++; }
+      }
+    }
+    console.log(`Secours : vérification hebdomadaire des prix absents de TCGdex, ${nc} retrouvés sur Cardmarket, ${nt} seulement chez TCGplayer.`);
+  } else {
+    // Entre deux vérifications : mêmes cartes, prix du jour (Cardmarket par son identifiant, TCGplayer par numéro)
+    for (const [cid, e] of Object.entries(fbPrev.cards || {})) {
+      const sid = EXTRA.find(x => cid.startsWith(x + '-')); if (!sid) continue;
+      if (e.m && cmGuide.get(e.m) && !fbOut[cid]?.c) { const o = fbOut[cid] ||= {}; o.c = cmVals(cmGuide.get(e.m)); o.m = e.m; continue; }
+      if (e.t && !fbOut[cid]?.t && tcGroups.length) { const hit = await fbFor(sid, cid.slice(sid.length + 1)); if (hit?.t) { const o = fbOut[cid] ||= {}; o.p ||= hit.pid; o.t = hit.t; } }
+    }
+  }
+} catch (e) { console.error('Secours des autres extensions non calculé :', e.message); }
 
 // 3) Index lu par l'appli
 let index = { start: today, updated: today, sets: [] };
@@ -299,13 +394,19 @@ try {
       const row = [b.id, c?.name || b.name, c?.rarity || '', cm ? ['avg7', 'avg30', 'avg1', 'trend', 'avg'].map(k => z(cm[k])) : [], [tpp('normal'), tpp('holofoil'), 0]];
       const tpid = Object.values(tp || {}).find(v => v?.productId)?.productId;
       if (!img && tpid) { img = 'tcgp:' + tpid; (fbOut[b.id] ||= { p: tpid }).i = 1; }
-      // Ni prix ni image dans TCGdex (promos XY surtout) : secours TCGplayer
+      // Trous de TCGdex (promos XY surtout) : scan français, prix Cardmarket, sinon TCGplayer
+      if (ppImg.has(b.id) && !(c?.image || b.image)) { img = 'ppd:' + ppImg.get(b.id); (fbOut[b.id] ||= {}).f = ppImg.get(b.id); }
+      if (!row[3].some(v => v > 0)) {
+        const o = fbOut[b.id];
+        const m = o?.m && cmGuide.get(o.m) ? { id: o.m, v: cmVals(cmGuide.get(o.m)) } : await cmFor(d.id, b.id);
+        if (m) { const e = fbOut[b.id] ||= {}; e.c = m.v; e.m = m.id; row[3] = cmRow(m.v).slice(0, 5); }
+      }
       if (!img || (!row[3].some(v => v > 0) && !row[4].some(v => v > 0))) {
         const hit = await fbFor(d.id, b.localId);
         if (hit) {
-          const e = fbOut[b.id] ||= { p: hit.pid };
-          if (!img) { img = 'tcgp:' + hit.pid; e.i = 1; }
-          if (!row[3].some(v => v > 0) && !row[4].some(v => v > 0) && hit.t) { e.t = hit.t; row[4] = tpArr(hit.t); }
+          const e = fbOut[b.id] ||= {};
+          if (!img) { img = 'tcgp:' + hit.pid; e.p = hit.pid; e.i = 1; }
+          if (!row[3].some(v => v > 0) && !row[4].some(v => v > 0) && hit.t) { e.p ||= hit.pid; e.t = hit.t; row[4] = tpArr(hit.t); }
         }
       }
       return { set: d.id, img, stage: c?.stage || '', row };
@@ -321,13 +422,14 @@ try {
     console.log(`Designs : ${out.length} cartes ${JSON.stringify(cnt)}, ${noImg.filter(c => !c[4]).length}/${noImg.length} toujours sans image. M-EX XY (${megas.length}/${cand.length} candidates) : ${megas.map(m => `${m.row[0]} ${m.row[1]} [${m.stage}]${m.img ? '' : ' sans image'}`).join(' ; ')}`);
   } catch (e) { console.error('Designs non calculés :', e.message); }
 
-  // Fichier de secours lu par l'appli (images et prix TCGplayer des cartes absentes de TCGdex)
+  // Fichier de secours lu par l'appli : f = scan français Poképédia, c/m = prix Cardmarket (guide public) et produit,
+  // p/i = image TCGplayer, t = prix TCGplayer (dernier recours)
   try {
-    if (tcGroups.length) {
-      await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 1, updated: today, checked: globalThis.__fbChecked || today, src: 'TCGplayer (tcgcsv.com)', cards: fbOut }));
-      const v = Object.values(fbOut);
-      console.log(`Secours : ${v.length} cartes (${v.filter(e => e.i).length} images, ${v.filter(e => e.t).length} prix).`);
-    }
+    const exp = Object.fromEntries([...cmExp.entries()].map(([k, m]) => [k, [...m.keys()]]));
+    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 2, updated: today, checked: weekly ? today : fbPrev.checked,
+      src: 'Poképédia (scans français), Cardmarket (guide des prix), TCGplayer (tcgcsv.com)', exp, cards: fbOut }));
+    const v = Object.values(fbOut);
+    console.log(`Secours : ${v.length} cartes (${v.filter(e => e.f).length} scans français, ${v.filter(e => e.i).length} images TCGplayer, ${v.filter(e => e.c).length} prix Cardmarket, ${v.filter(e => e.t && !e.c).length} prix TCGplayer seuls).`);
   } catch (e) { console.error('Fichier de secours non écrit :', e.message); }
 } catch (e) { console.error('Données de l\'onglet Actu non calculées :', e.message); }
 
