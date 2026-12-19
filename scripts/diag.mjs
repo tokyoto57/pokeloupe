@@ -1,14 +1,13 @@
-// Diagnostic ponctuel (à supprimer ensuite) : catégories Poképédia des galeries de dresseurs, énergies, Aquapolis
+// Diagnostic ponctuel (à supprimer ensuite) : catégories « Scan de carte d'… » et contenu d'une page de fichier
 const UA = 'PokeLoupe-diagnostic (personal collection app; github.com/tokyoto57/pokeloupe)';
 const API = 'https://www.pokepedia.fr/api.php';
 const q = async params => { try { const r = await fetch(API + '?' + new URLSearchParams({ format: 'json', ...params }), { headers: { 'User-Agent': UA } }); return r.ok ? r.json() : null; } catch { return null; } };
-let cats = [], cont = {};
-do { const d = await q({ action: 'query', list: 'allcategories', acprefix: 'Scan de carte de', aclimit: '500', ...cont }); cats.push(...(d?.query?.allcategories || []).map(c => c['*'].replace('Scan de carte de ', ''))); cont = d?.continue || null; } while (cont);
-console.log('CATS É : ' + cats.filter(c => /^[ÉE]/.test(c) || /toiles|tincel|Galerie|Temp|Origine|Astres|nergie|Aquapolis/i.test(c)).join(' ; '));
-const files = async cat => { const out = []; let c = {}; do { const d = await q({ action: 'query', list: 'categorymembers', cmtitle: 'Catégorie:Scan de carte de ' + cat, cmtype: 'file', cmlimit: '500', ...c }); out.push(...(d?.query?.categorymembers || []).map(m => m.title)); c = d?.continue || null; } while (c); return out; };
-for (const c of cats.filter(c => /Stars [ÉE]tincelantes|Temp[êe]te Argent|Origine Perdue|Astres Radieux|[ÉE]carlate et Violet [ÉE]nergie|Aquapolis/i.test(c))) {
-  const f = await files(c);
-  console.log(`FILES ${c} (${f.length}) : ` + f.filter(t => /TG|GG|H\d|nergie/i.test(t)).slice(0, 6).join(' | ') + ' … ' + f.slice(0, 3).join(' | '));
+for (const pre of ["Scan de carte d'", 'Scan de carte du ', 'Scan de carte des ', 'Scan de carte de la ', "Scan de carte de l'"]) {
+  let cats = [], cont = {};
+  do { const d = await q({ action: 'query', list: 'allcategories', acprefix: pre, aclimit: '500', ...cont }); cats.push(...(d?.query?.allcategories || []).map(c => c['*'])); cont = d?.continue || null; } while (cont);
+  console.log(`PREFIX ${pre} (${cats.length}) : ` + cats.join(' ; ').slice(0, 2500));
 }
-const f30 = await files('30e Anniversaire');
-console.log('30e classiques : ' + f30.filter(t => /\(30e Anniversaire\)/.test(t)).join(' | '));
+const m = await q({ action: 'query', list: 'categorymembers', cmtitle: "Catégorie:Scan de carte d'Épée et Bouclier Stars Étincelantes", cmtype: 'file', cmlimit: '20' });
+console.log('SAMPLE TG : ' + (m?.query?.categorymembers || []).map(x => x.title).join(' | '));
+const t = await q({ action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', titles: 'Fichier:Carte Set de Base 4 (30e Anniversaire).png|Fichier:Carte EX Espèces Delta 11 (30e Anniversaire).png' });
+for (const p of Object.values(t?.query?.pages || {})) console.log('PAGE ' + p.title + ' : ' + JSON.stringify(p.revisions?.[0]?.slots?.main?.['*'] || p.revisions?.[0]?.['*'] || '').slice(0, 700));
