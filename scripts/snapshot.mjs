@@ -97,7 +97,7 @@ console.log(`Secours TCGplayer : ${tcGroups.length} groupes.`);
 let fbPrev = {};
 try { fbPrev = JSON.parse(await fs.readFile('history/fallback.json', 'utf8')); } catch {}
 const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 2;
+const weekly = !fbPrev.checked || fbPrev.checked < weekAgo || !fbPrev.v || fbPrev.v < 3;
 const ckey = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 // 1c) Cardmarket : guide des prix et catalogue publiés par Cardmarket (fichiers complets, lus une fois par jour).
@@ -143,8 +143,15 @@ const ppq = params => jget(PPD + '?' + new URLSearchParams({ format: 'json', ...
 const ppImg = new Map(Object.entries(fbPrev.cards || {}).filter(([, e]) => e.f).map(([k, e]) => [k, e.f]));
 if (weekly) {
   try {
-    const cats = []; let cont = {};
-    do { const d = await ppq({ action: 'query', list: 'allcategories', acprefix: 'Scan de carte de', aclimit: '500', ...cont }); cats.push(...(d?.query?.allcategories || []).map(c => c['*'].replace(/^Scan de carte de /, ''))); cont = d?.continue || null; } while (cont);
+    const cats = [], catTitle = new Map();
+    for (const pre of ['Scan de carte de ', "Scan de carte d'", 'Scan de carte du ', "Scan de carte de l'"]) {
+      let cont = {};
+      do {
+        const d = await ppq({ action: 'query', list: 'allcategories', acprefix: pre, aclimit: '500', ...cont });
+        for (const c of d?.query?.allcategories || []) { const t = c['*'], n = t.slice(pre.length); if (t.startsWith(pre) && n && !catTitle.has(n)) { cats.push(n); catTitle.set(n, t); } }
+        cont = d?.continue || null;
+      } while (cont);
+    }
     const PP_FIX = { mep: 'Promo ME', svp: 'Promo SV', swshp: 'Promo SWSH', smp: 'Promo SM', xyp: 'Promo XY', hgssp: 'Promo HGSS', dpp: 'Promo DP', np: 'Promo Nintendo', basep: 'Promo Wizards',
       bwp: 'Promo BW', mee: 'Méga-Évolution Énergie de base', '2022swsh': 'Combat Express (2022)', '2023sv': 'Combat Express (2023)', '2018sm-fr': "Collection McDonald's 2018 (France)",
       '2019sm-fr': "Collection McDonald's 2019 (France)", hgss1: 'HeartGold SoulSilver', dp4: 'Diamant & Perle Duels au sommet' };
@@ -164,7 +171,7 @@ if (weekly) {
       const cat = catFor(d); if (!cat) continue;
       const files = new Map(); let c2 = {};
       do {
-        const r = await ppq({ action: 'query', generator: 'categorymembers', gcmtitle: 'Catégorie:Scan de carte de ' + cat, gcmtype: 'file', gcmlimit: '500', prop: 'imageinfo', iiprop: 'url', ...c2 });
+        const r = await ppq({ action: 'query', generator: 'categorymembers', gcmtitle: 'Catégorie:' + catTitle.get(cat), gcmtype: 'file', gcmlimit: '500', prop: 'imageinfo', iiprop: 'url', ...c2 });
         for (const pg of Object.values(r?.query?.pages || {})) {
           const t = String(pg.title || '').replace(/^Fichier:Carte /, '').replace(/\.(png|jpe?g|webp)$/i, '');
           if (!t.startsWith(cat + ' ')) continue;
@@ -177,6 +184,38 @@ if (weekly) {
       } while (c2);
       let n = 0; for (const c of miss) { const f = files.get(nnum(c.localId)); if (f) { ppImg.set(c.id, f); n++; } }
       if (n) { nf += n; ns++; }
+    }
+    // Collections classiques : scans rangés sous la carte d'origine (« Carte Set de Base 4 (30e Anniversaire).png »),
+    // retrouvés par le nom de la carte écrit dans la page du fichier
+    const CLASSIC = { '30th-c': '30e Anniversaire', cel25cc: 'Célébrations' };
+    for (const [sid, cat] of Object.entries(CLASSIC)) {
+      const d = details.find(x => x?.id === sid); const miss = (d?.cards || []).filter(c => !c.image && !ppImg.has(c.id));
+      if (!miss.length || !catTitle.has(cat)) continue;
+      const files = []; let c3 = {};
+      do {
+        const r = await ppq({ action: 'query', generator: 'categorymembers', gcmtitle: 'Catégorie:' + catTitle.get(cat), gcmtype: 'file', gcmlimit: '500', prop: 'imageinfo', iiprop: 'url', ...c3 });
+        for (const pg of Object.values(r?.query?.pages || {})) if (String(pg.title).includes(`(${cat}).`)) { const u = pg.imageinfo?.[0]?.url || ''; const path = u.replace(/^https:\/\/www\.pokepedia\.fr\/images\//, ''); if (path !== u) files.push({ t: pg.title, path }); }
+        c3 = r?.continue || null; await sleep(300);
+      } while (c3);
+      const byName = new Map();
+      for (let i = 0; i < files.length; i += 40) {
+        const batch = files.slice(i, i + 40);
+        const r = await ppq({ action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', titles: batch.map(f => f.t).join('|') });
+        for (const pg of Object.values(r?.query?.pages || {})) {
+          const txt = String(pg.revisions?.[0]?.slots?.main?.['*'] ?? pg.revisions?.[0]?.['*'] ?? '');
+          const m = txt.match(/Scan de la carte \[\[([^\]|]+)(?:\|([^\]]+))?\]\]/); if (!m) continue;
+          const k = ckey(m[2] || m[1].replace(/\s*\(.*\)$/, '')); const f = batch.find(x => x.t === pg.title); if (!f) continue;
+          if (!byName.has(k)) byName.set(k, []); byName.get(k).push(f);
+        }
+        await sleep(300);
+      }
+      let n = 0;
+      for (const c of miss) {
+        const list = byName.get(ckey(c.name)) || []; if (!list.length) continue;
+        const f = list.find(x => /\d-\d/.test(x.t)) || list[0]; // cartes LÉGENDE : le scan des deux moitiés
+        ppImg.set(c.id, f.path); n++;
+      }
+      nf += n; if (n) ns++;
     }
     console.log(`Poképédia : ${nf} scans français trouvés dans ${ns} extensions.`);
   } catch (e) { console.error('Poképédia indisponible :', e.message); }
@@ -270,6 +309,7 @@ try {
     const en = await enImgs(d.id);
     for (const c of left) { if (en.get(String(c.localId))) continue; const hit = await fbFor(d.id, c.localId); if (hit) { const e = fbOut[c.id] ||= {}; e.p = hit.pid; e.i = 1; } }
   }
+  const CM_MAIN = { sma: 'sm115', 'swsh4.5sv': 'swsh4.5', 'swsh12.5gg': 'swsh12.5', swsh9tg: 'swsh9', swsh10tg: 'swsh10', swsh11tg: 'swsh11', swsh12tg: 'swsh12', cel25cc: 'cel25' };
   const EXTRA = ['sma', 'swsh4.5sv', 'swsh12.5gg', 'swsh9tg', 'swsh10tg', 'swsh11tg', 'swsh12tg', 'cel25cc', 'xyp', 'smp', 'swshp', 'svp', 'g1', 'sm7.5', 'sm3.5', 'det1', 'xya', 'dpp', 'np', 'basep', 'hgssp', 'bwp'];
   if (weekly) {
     let nc = 0, nt = 0;
@@ -277,6 +317,13 @@ try {
       const d = details.find(x => x?.id === id); if (!d || trackedIds.has(id)) continue;
       const all = await pool((d.cards || []).map(c => c.id), 8, cid => get(lang, '/cards/' + encodeURIComponent(cid)));
       for (const c of all) { const ip = c?.pricing?.cardmarket?.idProduct; if (ip) { noteExp(id, ip); (cmUsed.get(id) || cmUsed.set(id, new Set()).get(id)).add(ip); } }
+      // Coffres étincelants, galeries, collections classiques : rangés chez Cardmarket avec leur extension principale
+      const main = CM_MAIN[id];
+      if (main && all.some(c => c && !c.pricing?.cardmarket && !c.pricing?.tcgplayer)) {
+        const md = details.find(x => x?.id === main);
+        const mall = await pool((md?.cards || []).map(c => c.id), 8, cid => get(lang, '/cards/' + encodeURIComponent(cid)));
+        for (const c of mall) { const ip = c?.pricing?.cardmarket?.idProduct; if (ip) { noteExp(id, ip); (cmUsed.get(id) || cmUsed.set(id, new Set()).get(id)).add(ip); } }
+      }
       for (const c of all) {
         if (!c || c.pricing?.cardmarket || c.pricing?.tcgplayer) continue;
         const m = await cmFor(id, c.id);
@@ -426,7 +473,7 @@ try {
   // p/i = image TCGplayer, t = prix TCGplayer (dernier recours)
   try {
     const exp = Object.fromEntries([...cmExp.entries()].map(([k, m]) => [k, [...m.keys()]]));
-    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 2, updated: today, checked: weekly ? today : fbPrev.checked,
+    await fs.writeFile('history/fallback.json', JSON.stringify({ format: 'pokeloupe-fallback', v: 3, updated: today, checked: weekly ? today : fbPrev.checked,
       src: 'Poképédia (scans français), Cardmarket (guide des prix), TCGplayer (tcgcsv.com)', exp, cards: fbOut }));
     const v = Object.values(fbOut);
     console.log(`Secours : ${v.length} cartes (${v.filter(e => e.f).length} scans français, ${v.filter(e => e.i).length} images TCGplayer, ${v.filter(e => e.c).length} prix Cardmarket, ${v.filter(e => e.t && !e.c).length} prix TCGplayer seuls).`);
