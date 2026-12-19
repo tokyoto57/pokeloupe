@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.12.0';
+const APP_VERSION = '3.12.1';
 const S = { lang: 'fr', coll: {}, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => idb.set('coll', S.coll);
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1735,7 +1735,23 @@ async function viewDesigns() {
 }
 
 // --- Extensions : toutes les cartes d'un Pokémon, de toutes les extensions, avec ajout rapide ---
-let pkQ = '', pkOwn = 'all', pkMax = 120;
+let pkQ = '', pkOwn = 'all', pkMax = 120, pkRun = 0;
+// Prix sous les vignettes : relevé du robot pour les extensions suivies, sinon fiche de la carte (gardée en cache)
+const pkPrices = new Map();
+async function priceForSearch(c) {
+  if (pkPrices.has(c.id)) return pkPrices.get(c.id);
+  let v = null;
+  const st = await loadSetStats(c.set).catch(() => null);
+  const row = st?.cards?.find(r => r[0] === c.id);
+  if (row) v = priceOf(rowToCard(row), 'normal').value;
+  if (v == null) {
+    const card = await getCard(c.id).catch(() => null);
+    if (card) { const vars = cardVars(card), dv = (vars.find(([, , k]) => k) || vars[0] || ['normal'])[0]; v = priceOf(card, dv).value; }
+  }
+  pkPrices.set(c.id, v ?? null);
+  return v ?? null;
+}
+async function runPool(items, n, fn) { const q = items.slice(); await Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await fn(q.shift()); })); }
 const setOfId = id => id.slice(0, id.lastIndexOf('-'));
 async function cardsNamed(q) {
   const out = [];
@@ -1759,6 +1775,7 @@ async function viewPokemon() {
   const run = async () => {
     const box = $('#pkBox'); if (!box || !pkQ) return;
     curQ = pkQ;
+    const myRun = ++pkRun;
     const k = normName(pkQ);
     if (k.length < 3) { box.innerHTML = '<p class="empty">Tape au moins 3 lettres.</p>'; return; }
     box.innerHTML = '<p class="empty"><span class="spin"></span> Recherche de toutes ses cartes…</p>';
@@ -1790,7 +1807,18 @@ async function viewPokemon() {
       $('#pkSum').innerHTML = `<b>${cards.length}</b> carte${cards.length > 1 ? 's' : ''} dans ${nsets} extension${nsets > 1 ? 's' : ''} · tu en as <b>${have}</b>`;
       $('#pkOwnSeg').innerHTML = [['all', 'Toutes', cards.length], ['have', "J'ai", have], ['miss', 'Il me manque', cards.length - have]].map(([kk, l, n]) => `<button type="button" data-own="${kk}" aria-pressed="${pkOwn === kk}">${l} <span class="cnt">${n}</span></button>`).join('');
     };
-    const tile = (c, own) => { const n = own.get(c.id) || 0; return tileHtml(c, { owned: n, miss: !n }).replace('</button>', quickAdd && n ? '<span class="qminus" data-minus="1" role="button" aria-label="Retirer un exemplaire">−</span></button>' : '</button>'); };
+    const tile = (c, own) => {
+      const n = own.get(c.id) || 0, v = pkPrices.get(c.id);
+      return tileHtml({ ...c, localId: v != null ? `${c.localId} · ${eur(v)}` : c.localId }, { owned: n, miss: !n }).replace('</button>', quickAdd && n ? '<span class="qminus" data-minus="1" role="button" aria-label="Retirer un exemplaire">−</span></button>' : '</button>');
+    };
+    // Les prix arrivent au fur et à mesure, sous chaque carte affichée
+    const loadPrices = list => runPool(list.filter(c => !pkPrices.has(c.id)), 6, async c => {
+      if (myRun !== pkRun) return;
+      const v = await priceForSearch(c);
+      if (myRun !== pkRun || v == null) return;
+      const el = $('#pkGrid')?.querySelector(`[data-card="${CSS.escape(c.id)}"] .n`);
+      if (el) el.textContent = `${c.localId} · ${eur(v)}`;
+    });
     const draw = () => {
       if (!$('#pkGrid')) return;
       head();
@@ -1804,6 +1832,7 @@ async function viewPokemon() {
       $('#pkGrid').innerHTML = html || `<p class="empty" style="grid-column:1/-1">${pkOwn === 'have' ? "Tu n'en as encore aucune." : 'Tu les as toutes !'}</p>`;
       $('#pkMore').innerHTML = l.length > pkMax ? `<button type="button" class="sm" id="pkMoreBtn" style="width:100%;margin-top:12px">Voir les ${l.length - pkMax} suivantes</button>` : '';
       $('#pkMoreBtn')?.addEventListener('click', () => { pkMax += 120; draw(); });
+      loadPrices(l.slice(0, pkMax));
     };
     pkRedraw = draw;
     const quick = async (el, delta) => {
