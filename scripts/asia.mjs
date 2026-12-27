@@ -45,20 +45,41 @@ const codeOf = g => {
   return ab || null;
 };
 const enNameOf = g => String(g.name || '').replace(/^[^:]{1,10}:\s+/, '').trim();
-const plan = [], seenCode = new Map(), names = {};
-for (const g of groups) {
-  const code = codeOf(g); if (!code) continue; // promos sans code (distributeurs, magazines…) : ignorées
-  const tid = jaByLow.get(code.toLowerCase());
+// Identifiant sûr (sert dans les adresses et les noms de fichiers ; « - » sépare l'extension du numéro de la carte)
+const safeId = c => String(c).replace(/:\s*/g, '-').replace(/[^\w.+-]+/g, '').replace(/^-+|-+$/g, '');
+const dayDiff = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+const plan = [], used = new Set(), names = {};
+// Plusieurs produits TCGplayer peuvent porter le code d'une extension TCGdex (ex. « SC » : Shiny Collection 2013, « sC » : decks
+// Dracaufeu VMAX 2020). Chaque extension TCGdex prend le produit au code identique (casse comprise) de date la plus proche,
+// sinon un code à la casse près mais sorti à moins de 45 jours ; les autres produits deviennent des extensions ajoutées.
+const coded = groups.map(g => ({ g, code: codeOf(g), gd: String(g.publishedOn || '').slice(0, 10) })).filter(x => x.code);
+const claim = new Map();
+for (const s of jaList) {
+  const sd = jaDet.get(s.id)?.releaseDate || '';
+  const score = x => {
+    const dd = sd && x.gd ? dayDiff(sd, x.gd) : 9999;
+    if (x.code === s.id) return dd;
+    if (x.code.toLowerCase() === s.id.toLowerCase() && dd <= 45) return 10000 + dd;
+    return null;
+  };
+  const best = coded.map(x => [x, score(x)]).filter(([, v]) => v != null).sort((a, b) => a[1] - b[1])[0];
+  if (best && !claim.has(best[0].g.groupId)) claim.set(best[0].g.groupId, s.id);
+}
+for (const { g, code } of coded.sort((a, b) => a.g.groupId - b.g.groupId)) {
+  const tid = claim.get(g.groupId);
   if (tid) {
-    names[tid] ||= enNameOf(g);
+    used.add(tid);
+    names[tid] = enNameOf(g);
     const cs = jaDet.get(tid)?.cards || [];
     if (!cs.length) plan.push({ g, id: tid, kind: 'virtual' });
     else if (cs.some(c => !c.image)) plan.push({ g, id: tid, kind: 'fill' });
     continue;
   }
-  // Absente de TCGdex : extension ajoutée (identifiant = code, rendu unique si deux produits partagent un code)
-  const k = code.toLowerCase(), nth = (seenCode.get(k) || 0) + 1; seenCode.set(k, nth);
-  const id = nth === 1 ? code.charAt(0).toUpperCase() + code.slice(1) : `${code.charAt(0).toUpperCase() + code.slice(1)}_${g.groupId}`;
+  // Absente de TCGdex : extension ajoutée (identifiant = code, rendu unique au besoin)
+  let id = safeId(code.charAt(0).toUpperCase() + code.slice(1));
+  if (!id) continue;
+  if (used.has(id) || jaByLow.has(id.toLowerCase())) id = `${id}_${g.groupId}`;
+  used.add(id);
   names[id] = enNameOf(g);
   plan.push({ g, id, kind: 'virtual', fresh: true });
 }
@@ -96,30 +117,33 @@ await pool(plan, 4, async pl => {
     const cur = best.get(lid);
     if (!cur || (cur.pat && !cand.pat) || (cur.pat === cand.pat && p.productId < cur.p.productId)) best.set(lid, cand);
   }
-  const cards = {};
+  const cards = {}, den = new Map();
+  for (const { p } of best.values()) { const d = (String(ext(p, 'Number')).match(/\/\s*(\d{2,4})\s*$/) || [])[1]; if (d) den.set(+d, (den.get(+d) || 0) + 1); }
+  const off = [...den.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   for (const [lid, { p }] of [...best.entries()].sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }))) {
     const en = String(p.name || '').replace(/\s*-\s*[\w.-]+\/[\w.-]+.*$/, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-    const rar = ext(p, 'Rarity') || '', dex = dexOfEn(en, ext(p, 'Card Type') || ext(p, 'CardType'));
+    const rar = /^none$/i.test(ext(p, 'Rarity') || '') ? '' : (ext(p, 'Rarity') || ''), dex = dexOfEn(en, ext(p, 'Card Type') || ext(p, 'CardType'));
     cards[lid] = [p.productId, pr.get(p.productId) ?? null, en, rar, ...(dex.length ? [dex] : [])];
   }
   if (!Object.keys(cards).length) return;
-  out.set(pl.id, { id: pl.id, g: pl.g.groupId, en: names[pl.id] || '', updated: today, cards });
+  out.set(pl.id, { id: pl.id, g: pl.g.groupId, en: names[pl.id] || '', o: off, updated: today, cards });
   if (pl.kind === 'virtual') {
-    virtual.push({ id: pl.id, en: names[pl.id] || '', d: String(pl.g.publishedOn || '').slice(0, 10), n: Object.keys(cards).length, ...(pl.fresh ? { fresh: 1 } : {}) });
+    virtual.push({ id: pl.id, en: names[pl.id] || '', d: String(pl.g.publishedOn || '').slice(0, 10), n: Object.keys(cards).length, o: off, ...(pl.fresh ? { fresh: 1 } : {}) });
     for (const c of Object.values(cards)) for (const n of c[4] || []) (vdex[n] ||= new Set()).add(pl.id);
   }
 });
 
 // 5) Écriture
 await fs.mkdir('history/asia', { recursive: true });
-const safe = id => id.replace(/[^\w.+-]/g, '_');
-for (const f of out.values()) await fs.writeFile(path.join('history/asia', safe(f.id) + '.json'), JSON.stringify(f));
+for (const f of await fs.readdir('history/asia')) if (f !== 'index.json') await fs.unlink(path.join('history/asia', f));
+for (const f of out.values()) await fs.writeFile(path.join('history/asia', f.id + '.json'), JSON.stringify(f));
 // Extensions TCGdex sans aucune carte, ni chez TCGdex ni chez TCGplayer : masquées dans l'appli
 const empty = jaList.filter(s => !(jaDet.get(s.id)?.cards || []).length && !out.has(s.id)).map(s => s.id);
 virtual.sort((a, b) => (a.d < b.d ? 1 : -1));
 await fs.writeFile('history/asia/index.json', JSON.stringify({
   format: 'pokeloupe-asia', v: 1, updated: today, src: 'TCGdex (base japonaise), TCGplayer Japon (tcgcsv.com)',
   names, files: [...out.keys()].sort(), virtual, empty,
+  jd: Object.fromEntries(jaList.map(s => [s.id, jaDet.get(s.id)?.releaseDate || ''])),
   vdex: Object.fromEntries(Object.entries(vdex).map(([n, s]) => [n, [...s].sort()]))
 }));
 const nCards = [...out.values()].reduce((a, f) => a + Object.keys(f.cards).length, 0);
