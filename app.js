@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.14.0';
+const APP_VERSION = '3.14.1';
 const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
@@ -285,12 +285,17 @@ async function getSetIn(id, lang) {
 }
 // Carte absente de toutes les bases (chinois simplifié, produits rares…), ajoutée à la main : e.perso =
 // { name, lang, code, num, off, dex, photo, ref: { id, db } }. ref = la même illustration dans une version connue : image et prix repère
+let manPxP = null;
+const manPx = () => manPxP ||= fetch('data/manual-prices.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => d?.cards || {}).catch(() => { manPxP = null; return {}; });
+// Le prix de l'illustration choisie ne vaut que si elle est dans la même langue (cartes européennes : Cardmarket, toutes langues)
+const persoSame = p => { const r = p.ref && (p.ref.db || baseLang()); return !!r && (r === p.lang || (INTL.includes(r) && INTL.includes(p.lang))); };
 async function persoCard(p, id, force) {
+  const px = (await manPx())[id.replace(/^perso-/, '')] || null;
   let r = null;
   if (p.ref) r = await (p.ref.db ? getCardIn(p.ref.id, p.ref.db, force) : getCard(p.ref.id, force)).catch(() => null);
   if (p.ref && !r) throw new Error('ref');
   return { id, localId: p.num || '', name: p.name, dexId: p.dex ? [p.dex] : r?.dexId, category: p.dex || r ? 'Pokémon' : 'x', rarity: r?.rarity || '', illustrator: r?.illustrator || '', image: r?.image || p.photo || '',
-    pricing: r?.pricing || {}, variants: r?.variants || { normal: true }, set: { id: '', name: p.code || 'Ajoutée à la main', cardCount: { official: p.off || null } }, _db: 'perso', _perso: p, _ref: r, _done: 1 };
+    pricing: persoSame(p) && r?.pricing || {}, _px: px, variants: r?.variants || { normal: true }, set: { id: '', name: p.code || 'Ajoutée à la main', cardCount: { official: p.off || null } }, _db: 'perso', _perso: p, _ref: r, _done: 1 };
 }
 async function getPerso(id, force) {
   const e = Object.values(S.coll).find(x => x.id === id && x.perso);
@@ -436,6 +441,7 @@ function pushHist(arr, val) {
 // Cartes japonaises : produit japonais de Cardmarket, sinon TCGplayer Japon (repère pour les coréennes, chinoises…)
 function priceFor(card, variant, lang) {
   const p = priceOf(card, variant);
+  if (card?._perso && p.value == null && card._px) { p.value = Math.round(card._px.usd * fxUsdEur() * 100) / 100; p.source = 'rel'; }
   if (card?._asia || card?._perso) return p;
   if (lang === 'en' && p.source === 'cm' && p.tpEur != null) { p.cmValue = p.value; p.value = p.tpEur; p.source = 'tp-en'; }
   return p;
@@ -1412,11 +1418,11 @@ async function openManual(o = {}) {
       <label class="small" style="display:block">Pokémon ou nom de la carte<input type="text" id="mName" value="${esc(o.name || '')}" placeholder="Écrapince" required></label>
       <label class="small" style="display:block;margin-top:10px">Langue<select id="mLang">${LANGS.map(([k, l]) => `<option value="${k}"${k === (o.lang || baseLang()) ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="row" style="margin-top:10px"><label class="grow small">Code d'extension<input type="text" id="mCode" value="${esc(o.code || '')}" placeholder="CSV4C"></label><label class="grow small">Numéro<input type="text" id="mNum" value="${esc([o.num, o.off].filter(Boolean).join('/'))}" placeholder="136/129"></label></div>
-      <p class="small" style="margin:12px 0 0">Touche la <b>même illustration</b> : elle donne l'image et un prix repère. Si elle n'y est pas, ta photo suffit.</p>
+      <p class="small" style="margin:12px 0 0">Touche la <b>même illustration</b> : elle sert seulement d'image. Si elle n'y est pas, ta photo suffit.</p>
       <div id="mRefs"></div>
       <label class="small" style="display:block;margin-top:12px">Ta photo (facultatif)<input type="file" accept="image/*" id="mPhoto"></label>
       <img id="mPrev" alt="Ta photo" src="${esc(photo)}" style="max-width:120px;border-radius:8px;margin-top:8px"${photo ? '' : ' hidden'}>
-      <label class="small" style="display:block;margin-top:10px">Ma valeur (€, conseillé : une chinoise vaut souvent bien moins que le repère)<input type="text" inputmode="decimal" id="mVal"></label>
+      <label class="small" style="display:block;margin-top:10px">Ma valeur (€, sinon la carte compte 0 € si son prix n'est pas connu)<input type="text" inputmode="decimal" id="mVal"></label>
       <button type="submit" class="main big" style="width:100%;margin-top:12px">${ic('plus')} Ajouter au classeur</button>
     </form>`;
   const numOf = () => { const m = $('#mNum').value.trim().match(/^([^/]*)(?:\/(\d+))?/); return { num: (m?.[1] || '').trim(), off: m?.[2] ? +m[2] : null }; };
@@ -1532,7 +1538,7 @@ function openZoom(card, variant) {
 }
 // Libellé du prix affiché selon la carte et la langue de l'exemplaire
 function priceLabel(card, p, lang) {
-  if (card?._perso) return !card._ref ? 'Pas de prix connu : mets le tien dans « Ma valeur perso »' : `Repère : même illustration en ${langLbl(card._perso.ref.db || baseLang()).toLowerCase()} (${p.source?.startsWith('tp') ? 'TCGplayer' : 'Cardmarket'}) · pas de cote fiable en ${langLbl(lang).toLowerCase()}`;
+  if (card?._perso) return p.value == null ? 'Pas de prix connu dans cette langue : mets le tien dans « Ma valeur perso »' : p.source === 'rel' ? `Prix en ${langLbl(lang).toLowerCase()} (ventes relevées en ${card._px.d}, converti en €)` : 'Prix du marché (même carte, même langue)';
   if (card?._asia) {
     const tp = p.source?.startsWith('tp');
     if (lang === 'ja' || !lang) return tp ? 'Prix du marché (TCGplayer Japon, converti en €)' : 'Prix du marché (Cardmarket, carte japonaise, moyenne 7 j)';
@@ -1649,7 +1655,7 @@ async function openCard(id, opts = {}) {
         <a class="btn" href="https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(q)}" target="_blank" rel="noopener">Historique ancien (PriceCharting) ↗</a>
         ${card.set?.id ? `<a class="btn" href="#set-${encodeURIComponent(card.set.id)}${db || notBase ? '@' + encodeURIComponent(asia ? lang : db || lang) : ''}" id="toSet">Voir l'extension</a>` : ''}
       </div>`;
-    priceWidget($('#cchart'), days => cardHistory(card, variant, days, lang), { range: chartRange, note: p.source?.startsWith('tp') ? 'Prix TCGplayer converti en €, relevé chaque jour par le robot PokéLoupe.' : `Prix moyen des ventes Cardmarket du jour, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
+    priceWidget($('#cchart'), days => cardHistory(card, variant, days, lang), { range: chartRange, note: card._perso ? 'Ton suivi, enregistré les jours où tu ouvres l\'appli.' : p.source?.startsWith('tp') ? 'Prix TCGplayer converti en €, relevé chaque jour par le robot PokéLoupe.' : `Prix moyen des ventes Cardmarket du jour, relevé chaque jour par le robot PokéLoupe. Dernière mise à jour Cardmarket : ${p.updated ? esc(new Date(p.updated).toLocaleDateString('fr-FR')) : 'inconnue'}.` });
     $('#cchart').addEventListener('click', ev => { const b = ev.target.closest('[data-r]'); if (b) chartRange = b.dataset.r; });
     cardHistory(card, variant, 3, lang).then(h => {
       const el = $('#dayChg'); if (!el || h.length < 2) return;
@@ -2118,7 +2124,7 @@ const setQL = {};
 function langNote(L) {
   if (L === 'en') return 'Cartes anglaises : les mêmes extensions que les françaises, avec leurs noms et leurs images en anglais. Prix : TCGplayer (marché des cartes anglaises).';
   if (L === 'ja') return 'Cartes japonaises : base japonaise de TCGdex, complétée chaque semaine avec TCGplayer Japon (images manquantes, extensions récentes ou absentes). Noms des Pokémon en français. Prix : Cardmarket (produit japonais), sinon TCGplayer Japon.';
-  if (L === 'zh-cn') return "Chinois simplifié (Chine continentale, codes « CS… », « CSV… ») : ces extensions n'existent pas ailleurs et la base n'a presque aucune de leurs cartes. Scanne ta carte ou ajoute-la à la main : tu choisis la même illustration en version française ou japonaise, qui donne l'image et un prix repère.";
+  if (L === 'zh-cn') return "Chinois simplifié (Chine continentale, codes « CS… », « CSV… ») : ces extensions n'existent pas ailleurs et la base n'a presque aucune de leurs cartes. Scanne ta carte ou ajoute-la à la main : tu choisis la même illustration en version française ou japonaise, qui sert d'image. Le prix français n'est jamais utilisé.";
   return `Cartes en ${langLbl(L).toLowerCase()} : mêmes extensions et mêmes numéros que les japonaises. Quand la base n'a pas la version en ${langLbl(L).toLowerCase()}, l'appli montre la japonaise. Aucun site ne cote ces cartes : le prix affiché est celui de la carte japonaise, comme repère.`;
 }
 function bindLangSeg(id = 'setLangSeg', onPick) {
@@ -3404,6 +3410,14 @@ addEventListener('hashchange', route);
       for (const e of Object.values(S.coll)) delete e.cond;
       await idb.set('cond', S.cond); await idb.set('mig-mint-1', 1);
       if (Object.keys(S.coll).length) { applyCond(); setTimeout(() => toast('Toutes tes cartes sont maintenant en Mint (réglable dans Réglages)'), 1200); }
+    }
+    // Une fois : cartes ajoutées à la main, retrait du prix d'une autre langue
+    if (!(await idb.get('mig-perso-1'))) {
+      const l = Object.values(S.coll).filter(e => e.perso && !persoSame(e.perso));
+      const px = l.length ? await manPx() : {};
+      for (const e of l) { const x = px[e.id.replace(/^perso-/, '')]; e.mkt = x ? Math.round(x.usd * fxUsdEur() * 100) / 100 : null; e.hist = e.mkt != null ? [[today(), e.mkt]] : []; setVal(e); }
+      if (l.length) { await saveColl(); recordTotal(); }
+      await idb.set('mig-perso-1', 1);
     }
     valMode = (await idb.get('valMode')) || 'price';
     await refreshPack();
