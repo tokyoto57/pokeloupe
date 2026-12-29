@@ -1,19 +1,25 @@
-name: Empreintes des cartes
+name: Entraînement de la reconnaissance
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['scripts/vision_fetch.py', '.github/workflows/vision.yml']
+    paths: ['scripts/vision_train.py', '.github/workflows/vision.yml']
+permissions: { contents: write, actions: read }
 jobs:
-  vision:
+  train:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ mode: loc, min: 70 }, { mode: emb, min: 150 }] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: pip install -q aiohttp pillow
-      - run: python scripts/vision_fetch.py /tmp/ref
-      - run: tar -cf /tmp/ref.tar -C /tmp ref
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q timm opencv-python-headless onnx numpy
+      - uses: actions/download-artifact@v4
+        with: { name: ref, path: /tmp/a, run-id: 52488214080, github-token: '${{ github.token }}' }
+      - run: tar -xf /tmp/a/ref.tar -C /tmp && curl -sL http://images.cocodataset.org/zips/val2017.zip -o /tmp/bg.zip && unzip -q /tmp/bg.zip -d /tmp && ls /tmp/val2017 | wc -l
+      - run: python scripts/vision_train.py ${{ matrix.mode }} /tmp/ref /tmp/out ${{ matrix.min }} /tmp/val2017
       - uses: actions/upload-artifact@v4
-        with: { name: ref, path: /tmp/ref.tar, retention-days: 1 }
+        with: { name: 'model-${{ matrix.mode }}', path: /tmp/out, retention-days: 14 }
