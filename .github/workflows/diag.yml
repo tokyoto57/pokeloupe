@@ -1,0 +1,7 @@
+name: Diagnostic (ponctuel)
+on: { push: { branches: [main], paths: ['scripts/diag.mjs'] } }
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps: [{ uses: actions/checkout@v4 }, { run: node scripts/diag.mjs }]
