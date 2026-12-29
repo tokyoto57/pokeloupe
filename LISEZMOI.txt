@@ -11,8 +11,7 @@ INSTALLER SUR LE TÉLÉPHONE (une fois l'adresse https://TONPSEUDO.github.io/pok
 - PC : Chrome ou Edge > icône « Installer » dans la barre d'adresse.
 
 RECONNAISSANCE PAR IMAGE
-Réglages > colle ta clé Gemini gratuite (https://aistudio.google.com/apikey).
-Sans clé, le scan lit seulement le numéro de la carte.
+Aucune clé : les cartes sont reconnues sur l'appareil (Scanner > Scan en direct).
 
 HISTORIQUE DES PRIX
 Le robot (GitHub Actions) relève chaque jour, vers 6h20, le prix de toutes les cartes des

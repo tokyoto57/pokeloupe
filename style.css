@@ -187,11 +187,6 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .stats b{white-space:nowrap}
 
 /* Pré-grading */
-.pg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.pgslot{position:relative;aspect-ratio:63/88;border:2px dashed var(--line);border-radius:14px;display:grid;place-items:center;overflow:hidden;cursor:pointer;font:800 18px Archivo,system-ui,sans-serif;color:var(--mute);max-height:260px;background:var(--card2)}
-.pgslot.has{border-style:solid;border-color:var(--brand)}
-.pgslot input{position:absolute;inset:0;opacity:0;cursor:pointer;z-index:2}
-.pgslot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .gbar{display:grid;grid-template-columns:6.5em minmax(0,1fr) 2.6em;gap:10px;align-items:center;margin:6px 0}
 .gbar .bar{margin:0}
 .gbar b{text-align:right}
@@ -288,9 +283,6 @@ button.sm,.btn.sm{min-height:40px;padding:0 12px;font-size:14px;border-radius:12
 .surl input{min-height:42px;font-size:15px}
 .shelp{grid-column:1 / -1}
 
-.aikey{display:flex;gap:12px;align-items:flex-start;margin-top:12px;padding:12px 14px;border-radius:16px;background:light-dark(#fff4cc,#3a3014);border:1.5px solid var(--yellow);color:var(--ink);text-decoration:none}
-.aikey .ic{width:24px;height:24px;color:light-dark(#8a6400,#ffd76a);margin-top:2px}
-.aikey b{display:block}
 .status.warn{color:light-dark(#8a6400,#ffd76a)}
 
 .pricewarn{display:flex;gap:10px;align-items:flex-start;margin:12px 0 0;padding:10px 12px;border-radius:14px;background:light-dark(#fff4cc,#3a3014);border:1px solid var(--yellow);font-size:14px}
@@ -511,3 +503,5 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .lvlist{position:absolute;inset:auto 0 0 0;max-height:86%;display:flex;flex-direction:column;gap:10px;background:#14162a;border-radius:22px 22px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom) + 14px)}
 .lvlist[hidden]{display:none}.lvlh{display:flex;justify-content:space-between;align-items:center;gap:10px}.live .lvlh button,.live .lvlist .sm{background:#2a2f4d}
 .lvrows{overflow-y:auto;display:grid;gap:10px}.lvrow{display:flex;gap:10px;align-items:center}.lvrow img{width:44px;border-radius:5px}.lvrow>div:nth-child(2){flex:1;min-width:0;display:grid;gap:3px}.lvrow span{font-size:13px;opacity:.9}.lvrow select{width:auto;min-height:36px}.lvq2{text-align:right}.lvq2 button{min-width:40px;margin:4px 6px 0}
+.live .lvv select{width:auto;min-height:40px;background:#2a2f4d;color:#fff;border:0;border-radius:12px;padding:0 10px;font-weight:700}
+.live .lvlangs{overflow-x:auto}

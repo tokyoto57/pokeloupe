@@ -40,7 +40,6 @@ Formats acceptés : PNG (transparent conseillé), WebP, GIF (animé ou non), JPE
 | `deco.classeur` | Icône du titre « Mes cartes » |
 | `deco.pokemon` | Icône des titres « Pokédex » |
 | `deco.sets` | Icône des titres d'extensions |
-| `deco.grade` | Icône du titre « Pré-grading » |
 | `pkm.sprite` | Sprite de chaque Pokémon (par numéro de Pokédex) |
 | `pkm.shiny` | Sprite chromatique (bouton « Chromatique » sur la fiche) |
 | `pkm.art` | Illustration grand format (fiche carte) |
