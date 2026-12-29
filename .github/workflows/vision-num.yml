@@ -1,9 +1,6 @@
 name: Entraînement du lecteur de numéro
 on:
   workflow_dispatch:
-  push:
-    branches: [v316]
-    paths: ['.github/workflows/vision-num.yml']
 jobs:
   num:
     runs-on: ubuntu-latest
