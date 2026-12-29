@@ -1,0 +1,37 @@
+name: Entraînement approfondi
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vision2.yml']
+permissions: { contents: read, actions: read }
+jobs:
+  num:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q torch --index-url https://download.pytorch.org/whl/cpu && pip install -q opencv-python-headless onnx numpy aiohttp pillow
+      - run: python scripts/vision_num.py /tmp/out 200 12000
+      - uses: actions/upload-artifact@v4
+        with: { name: model-num, path: /tmp/out, retention-days: 14 }
+  emb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ n: s160, arch: mobilenetv3_small_100, size: 160x224 }, { n: l128, arch: mobilenetv3_large_100, size: 128x176 }] }
+    env: { ARCH: '${{ matrix.arch }}', EMB: '${{ matrix.size }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q timm opencv-python-headless onnx numpy
+      - uses: actions/download-artifact@v4
+        with: { name: ref, path: /tmp/a, run-id: 52488214080, github-token: '${{ github.token }}' }
+      - run: tar -xf /tmp/a/ref.tar -C /tmp && curl -sL http://images.cocodataset.org/zips/val2017.zip -o /tmp/bg.zip && unzip -q /tmp/bg.zip -d /tmp
+      - run: python scripts/vision_train.py emb /tmp/ref /tmp/out 310 /tmp/val2017
+      - uses: actions/upload-artifact@v4
+        with: { name: 'model-emb-${{ matrix.n }}', path: /tmp/out, retention-days: 14 }

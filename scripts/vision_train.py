@@ -50,7 +50,7 @@ def bg(w, h):
             return cv2.resize(im[y:y+ch, x0:x0+cw], (w, h), interpolation=cv2.INTER_AREA)
     c = np.array([U(0, 255) for _ in range(3)]); n = random.choice([2, 8, 40]); t = cv2.resize(np.random.rand(n, n, 1).astype(np.float32), (w, h)); return np.clip(c + (t[..., None] - .5) * U(0, 120), 0, 255).astype(np.uint8)
 
-EW, EH, LW, LH = 128, 176, 160, 224
+EW, EH = map(int, os.environ.get('EMB', '128x176').split('x')); LW, LH = 160, 224; ARCH = os.environ.get('ARCH', 'mobilenetv3_small_100')
 SRC = np.float32([[0, 0], [RW, 0], [RW, RH], [0, RH]])
 def clean(i): return cv2.resize(np.asarray(R[i]), (EW, EH), interpolation=cv2.INTER_AREA)
 def crop_aug(i):
@@ -77,6 +77,15 @@ def scene(i):
 def T(a): return torch.from_numpy(np.ascontiguousarray(a[..., ::-1])).permute(2, 0, 1).float() / 127.5 - 1
 names = {}
 for n, k in enumerate(KEYS): names.setdefault(str(meta[k][1]).split(' ')[0].split('-')[0], []).append(n)
+NEI = None
+if MODE == 'emb' and os.path.exists('data/vision/cards.json'):
+    vc = json.load(open('data/vision/cards.json'))['cards']; VE = np.fromfile('data/vision/emb.bin', np.int8).reshape(-1, 128).astype(np.float32); VE /= np.linalg.norm(VE, axis=1, keepdims=True); pos = {k: n for n, k in enumerate(KEYS)}; NEI = {}
+    for s0 in range(0, len(vc), 1000):
+        S = VE[s0:s0+1000] @ VE.T
+        for a, row in enumerate(np.argpartition(-S, 24, 1)[:, :24]):
+            i = pos.get(vc[s0+a][0])
+            if i is not None: NEI[i] = [pos[vc[x][0]] for x in row if vc[x][0] in pos and x != s0+a and S[a, x] < .997 and not hold[pos[vc[x][0]]]]
+    print('voisines difficiles :', len(NEI), flush=True)
 class DS(torch.utils.data.IterableDataset):
     def __iter__(self):
         s = torch.initial_seed() % 2**31; random.seed(s); np.random.seed(s)
@@ -87,10 +96,12 @@ class DS(torch.utils.data.IterableDataset):
             else:
                 yield T(crop_aug(i)), T(clean(i)), i
                 l = [x for x in names[str(meta[KEYS[i]][1]).split(' ')[0].split('-')[0]] if not hold[x] and x != i]
-                if l: i = random.choice(l); yield T(crop_aug(i)), T(clean(i)), i
+                if NEI and NEI.get(i):
+                    for i in random.sample(NEI[i], min(2, len(NEI[i]))): yield T(crop_aug(i)), T(clean(i)), i
+                elif l: i = random.choice(l); yield T(crop_aug(i)), T(clean(i)), i
 class Net(nn.Module):
     def __init__(s, w, h, ch, out):
-        super().__init__(); s.b = timm.create_model('mobilenetv3_small_100', pretrained=True, num_classes=0, global_pool='')
+        super().__init__(); s.b = timm.create_model(ARCH, pretrained=True, num_classes=0, global_pool='')
         with torch.no_grad(): f = s.fe(torch.zeros(2, 3, h, w))
         s.c = nn.Sequential(nn.Conv2d(f.shape[1], ch, 1, bias=False), nn.BatchNorm2d(ch), nn.Hardswish()); s.l = nn.Linear(ch * f.shape[2] * f.shape[3], out)
     def fe(s, x): return s.b.blocks(s.b.bn1(s.b.conv_stem(x)))
