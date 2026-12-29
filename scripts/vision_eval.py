@@ -88,3 +88,4 @@ for (b, lab), r in sorted(res.items()):
     n = sum(v for e, v in r.items() if not e.startswith('img')); a = n - r.get('rien', 0)
     print(f"BILAN chaîne {'fr/en' if b == 'f' else 'japonaises'} {lab} : {n} cartes ; réponse {a/n:.3f} ; parmi les réponses : exact {r.get('exact', 0)/a:.4f}, autre édition {r.get('autre édition', 0)/a:.4f}, autre carte {r.get('autre carte', 0)/a:.4f} ; une seule image exacte {r['img1']/r['img']:.3f}")
 print('BILAN erreurs', len(bad), bad[:45])
+
