@@ -31,8 +31,8 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.14.1';
-const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null, gkey: '', gmodel: null };
+const APP_VERSION = '3.15.0';
+const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
 
@@ -134,24 +134,6 @@ const langTag = l => (LANGS.find(x => x[0] === l) || [, , String(l || '').toUppe
 const baseLang = () => S.lang || 'fr';
 const langOf = e => e?.lang || baseLang();
 const isBase = e => !e.lang || e.lang === baseLang();
-// Langue lue sur la photo par l'IA (« ja », « Japanese », « 日本語 »…) → code de l'appli
-function normLang(v) {
-  const s = String(v || '').toLowerCase().trim();
-  if (!s) return null;
-  if (/^(ja|jp|jpn|japan|japanese|japonais|日本)/.test(s)) return 'ja';
-  if (/^(ko|kr|kor|korean|coreen|coréen|한국)/.test(s)) return 'ko';
-  if (/(zh-?cn|zh-?hans|simpl|chs|简)/.test(s)) return 'zh-cn';
-  if (/^(zh|cn|chinese|chinois|中文|繁)/.test(s)) return 'zh-tw';
-  if (/^(th|thai|tha)/.test(s)) return 'th';
-  if (/^(id|indo)/.test(s)) return 'id';
-  if (/^(en|eng|english|anglais)/.test(s)) return 'en';
-  if (/^(de|ger|deu|german|allemand)/.test(s)) return 'de';
-  if (/^(it|ita|italian|italien)/.test(s)) return 'it';
-  if (/^(es|spa|spanish|espagnol)/.test(s)) return 'es';
-  if (/^(pt|por|portug)/.test(s)) return 'pt';
-  if (/^(fr|fra|fre|french|fran)/.test(s)) return 'fr';
-  return null;
-}
 // Références de cartes dans les listes (fiche, glisser d'une carte à l'autre) : « id », ou « id␁base␁langue » pour une carte étrangère
 const refOf = (id, db, lang) => db || lang ? [id, db || '', lang || ''].join('\u0001') : id;
 const parseRef = r => { const [id, db = '', lang = ''] = String(r).split('\u0001'); return { id, db, lang }; };
@@ -357,13 +339,6 @@ function cardVars(card) {
   return variantsOf(card);
 }
 const FINISH_HELP = 'Normale : aucune brillance · Reverse : cadre et fond brillants, illustration mate · Holo : illustration brillante';
-function finishOf(ai) {
-  const f = String(ai?.finish || '').toLowerCase();
-  if (/reverse/.test(f) || ai?.reverse === true) return 'reverse';
-  if (/holo/.test(f)) return 'holo';
-  if (/normal/.test(f)) return 'normal';
-  return null;
-}
 function priceOf(card, variant = 'normal') {
   const cm = card?.pricing?.cardmarket;
   const tp = card?.pricing?.tcgplayer;
@@ -660,104 +635,6 @@ async function cardHistory(card, variant, days, lang) {
   return [...pts.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
 }
 
-// ---------- IA de reconnaissance (Google Gemini, clé gratuite de l'utilisateur) ----------
-const GBASE = 'https://generativelanguage.googleapis.com/v1beta';
-function gErr(status, body) {
-  const b = String(body || '');
-  if (status === 400 && /API_KEY_INVALID|API key not valid/i.test(b)) return { code: 'badkey' };
-  if (status === 401 || status === 403) return { code: 'badkey' };
-  if (status === 429) return { code: 'quota' };
-  return { code: 'http', status };
-}
-const blobB64 = b => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(b); });
-function parseJson(t) {
-  try { return JSON.parse(t); } catch {}
-  const a = t.indexOf('{'), z = t.lastIndexOf('}');
-  if (a >= 0 && z > a) { try { return JSON.parse(t.slice(a, z + 1)); } catch {} }
-  throw { code: 'json' };
-}
-// Modèles testés : les « lite » répondent en 1 à 3 s et lisent bien le numéro imprimé ;
-// certains modèles « flash » réfléchissent très longtemps (plus de 40 s), d'autres ne sont plus ouverts aux nouveaux comptes.
-const AI_PREFS = {
-  id: ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'],
-  grade: ['gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest']
-};
-const AI_TIMEOUT = { id: 25000, grade: 70000, probe: 12000 };
-let aiNames = null, aiNamesKey = '';
-async function aiModels(force = false) {
-  if (aiNames && aiNamesKey === S.gkey && !force) return aiNames;
-  let r;
-  try { r = await fetch(`${GBASE}/models?pageSize=1000&key=${encodeURIComponent(S.gkey)}`); } catch { throw { code: 'net' }; }
-  if (!r.ok) throw gErr(r.status, await r.text().catch(() => ''));
-  const { models = [] } = await r.json();
-  aiNames = models.filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
-  aiNamesKey = S.gkey;
-  return aiNames;
-}
-async function aiOrder(task) {
-  const names = await aiModels();
-  const extra = names.filter(n => /flash-lite/.test(n) && !/(image|tts|audio|live|embed|preview)/.test(n));
-  const remembered = (S.gmodels || {})[task];
-  const order = [...new Set([remembered, ...AI_PREFS[task], ...extra])].filter(n => n && names.includes(n));
-  if (!order.length) throw { code: 'nomodel' };
-  return order;
-}
-async function callModel(model, parts, timeout) {
-  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), timeout);
-  let r;
-  try {
-    r = await fetch(`${GBASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(S.gkey)}`, {
-      method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } })
-    });
-  } catch (e) { clearTimeout(to); throw { code: ctl.signal.aborted ? 'timeout' : 'net', model }; }
-  if (!r.ok) { clearTimeout(to); const e = gErr(r.status, await r.text().catch(() => '')); e.model = model; throw e; }
-  const d = await r.json().catch(() => null);
-  clearTimeout(to);
-  const txt = (d?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-  if (!txt) throw { code: 'empty', model };
-  return parseJson(txt);
-}
-async function gemini(prompt, blobs, task = 'id') {
-  if (!S.gkey) throw { code: 'nokey' };
-  const parts = [{ text: prompt }];
-  for (const b of blobs) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobB64(b) } });
-  let last = null;
-  for (const m of (await aiOrder(task)).slice(0, 4)) {
-    try {
-      const out = await callModel(m, parts, AI_TIMEOUT[task]);
-      if ((S.gmodels || {})[task] !== m) { S.gmodels = { ...(S.gmodels || {}), [task]: m }; idb.set('gmodels', S.gmodels); }
-      S.gmodel = (S.gmodels.id || m); 
-      return out;
-    } catch (e) {
-      last = e;
-      if (e.code === 'badkey' || e.code === 'quota') throw e;
-      // modèle lent, indisponible ou réponse vide : on passe au suivant
-    }
-  }
-  throw last || { code: 'http' };
-}
-// Vérifie la clé et trouve un modèle qui répond vite (appelé à l'enregistrement de la clé)
-async function geminiModel() {
-  await aiModels(true);
-  let last = null;
-  for (const m of (await aiOrder('id')).slice(0, 4)) {
-    try { await callModel(m, [{ text: 'Réponds uniquement {"ok":true}' }], AI_TIMEOUT.probe); S.gmodels = { ...(S.gmodels || {}), id: m }; S.gmodel = m; idb.set('gmodels', S.gmodels); idb.set('gmodel', m); return m; }
-    catch (e) { last = e; if (e.code === 'badkey' || e.code === 'quota') throw e; }
-  }
-  throw last || { code: 'nomodel' };
-}
-const aiMsg = e => ({
-  nokey: 'Ajoute ta clé Gemini gratuite dans Réglages pour la reconnaissance par image.',
-  badkey: 'Clé Gemini refusée. Vérifie-la dans Réglages.',
-  quota: 'Quota Gemini gratuit atteint pour le moment. Réessaie dans une minute.',
-  net: 'Pas de connexion à l\'IA.',
-  json: 'Réponse de l\'IA illisible, réessaie.',
-  empty: 'L\'IA n\'a rien répondu (photo refusée ?). Réessaie avec une autre photo.',
-  nomodel: 'Aucun modèle Gemini compatible sur ta clé.',
-  timeout: 'L\'IA a mis trop de temps à répondre. Réessaie (réseau lent ?).'
-})[e?.code] || 'Erreur de l\'IA, réessaie.';
-
 async function shrink(file, max, q = 0.9) {
   const u = URL.createObjectURL(file);
   try {
@@ -770,13 +647,6 @@ async function shrink(file, max, q = 0.9) {
   } finally { URL.revokeObjectURL(u); }
 }
 
-const ID_PROMPT = `Tu identifies une carte du JCC Pokémon (Pokémon TCG) sur une photo prise au téléphone.
-Lis : le nom imprimé ; le numéro de collection en bas (ex. « 025/132 », ou formats spéciaux TG05/TG30, GG12/GG70, SV045/SV094, SWSH050) ; le code ou symbole d'extension imprimé à côté (ex. MEG, ME06, SVI, PAF) ; la langue ; la rareté ; la FINITION : « reverse » si le cadre/fond de la carte brille (reflets arc-en-ciel autour de l'illustration, illustration mate), « holo » si c'est l'illustration elle-même qui brille, « normal » si rien ne brille.
-IMPORTANT : recopie le numéro EXACTEMENT tel qu'il est imprimé sur la photo (en bas à gauche sur les cartes récentes), chiffre par chiffre ; ne le remplace jamais par un numéro que tu connais d'une autre carte du même Pokémon.\nCarte promo (étoile noire avec « PROMO » à côté du numéro, ex. « MEP 101 ») : mets set_code à « MEP » (ou SVP…), number au numéro seul et total à null.\nSi le numéro est caché ou illisible, mets number et total à null et déduis l'extension de l'illustration seulement si tu en es sûr.
-Carte japonaise, coréenne ou chinoise : le code d'extension est imprimé en bas à gauche (ex. « SV2a », « M2a », « S8b », « SV-P ») : recopie-le avec ses majuscules et minuscules dans set_code ; name = nom imprimé dans sa langue, name_fr = nom français du Pokémon, name_en = nom anglais.
-Réponds UNIQUEMENT avec ce JSON :
-{"is_card": true, "name": "nom imprimé", "name_fr": "nom français", "name_en": "nom anglais", "number": "025", "total": "132", "set_code": "code imprimé ou null", "set_name": "nom de l'extension ou null", "language": "fr|en|de|it|es|pt|ja|ko|zh-tw|zh-cn|th|id", "rarity": "...", "illustrator": "nom après Illus. ou null", "finish": "normal|reverse|holo", "confidence": 0.9}
-Champ illisible = null. N'invente rien.`;
 
 // ---------- Données Pokédex (PokéAPI, voir data/LICENSE-pokeapi.txt) ----------
 let dexP = null, dexIdx = null;
@@ -825,7 +695,6 @@ const PACK_SLOTS = [
   { k: 'deco.classeur', g: 'Décor des sections', l: 'Titre « Mes cartes »' },
   { k: 'deco.pokemon', g: 'Décor des sections', l: 'Titres « Pokédex » et « Par Pokémon »' },
   { k: 'deco.sets', g: 'Décor des sections', l: 'Titres des extensions' },
-  { k: 'deco.grade', g: 'Décor des sections', l: 'Titre « Pré-grading »' },
   { k: 'pkm.sprite', g: 'Pokémon', l: 'Sprite', t: 1, h: 'Modèle d\'adresse avec {dex}, ou fichiers numérotés (25.png…)' },
   { k: 'pkm.shiny', g: 'Pokémon', l: 'Sprite chromatique', t: 1, h: 'Modèle avec {dex}, ou fichiers dans un dossier « shiny »' },
   { k: 'pkm.art', g: 'Pokémon', l: 'Illustration grand format', t: 1, h: 'Modèle avec {dex}, ou fichiers dans un dossier « art »' },
@@ -1068,12 +937,11 @@ function route() {
 function viewScan() {
   $('#title').textContent = 'Scanner';
   view.innerHTML = `
-  <label class="bigscan" id="drop">
-    <input type="file" accept="image/*" capture="environment" id="shot" aria-label="Photographier une carte">
-    <div id="shotPrev"><span id="scanFan"></span><span class="camball">${slotHtml('deco.scan', ic('camera'), 'campk')}</span><strong>Photographier une carte</strong><div class="muted">${S.gkey ? 'Reconnaissance par l\'image et le numéro' : 'Lecture du numéro (ajoute ta clé Gemini dans Réglages pour la reconnaissance par image)'}</div></div>
-  </label>
-  ${S.gkey ? '' : `<a class="aikey" href="#reglages">${ic('spark')}<span><b>Reconnaissance par image désactivée sur cet appareil</b><span class="small">Ajoute ta clé Gemini dans Réglages pour que l'appli reconnaisse la carte elle-même. Si tu utilises l'appli installée et Safari, chacun a ses propres réglages.</span></span></a>`}
-  <div class="status warn" id="aiSt" role="status" hidden></div>
+  <button type="button" class="bigscan" id="liveGo" style="width:100%"><span id="scanFan"></span><span class="camball">${slotHtml('deco.scan', ic('camera'), 'campk')}</span><strong>Scan en direct</strong><span class="muted">Passe tes cartes devant la caméra, une par une : nom, extension et prix s'affichent</span></button>
+  <p class="small" style="margin:12px 2px 6px">Langue de tes cartes (Auto : lue sur la carte)</p>
+  ${scanLangHtml()}
+  <label class="btn phbtn" id="drop"><input type="file" accept="image/*" id="shot" aria-label="Choisir ou prendre une photo de carte">${ic('camera')} Depuis une photo</label>
+  <div id="shotPrev" hidden></div>
   <div class="status" id="ocrSt" role="status"></div>
   <div class="panel" style="margin-top:12px">
     <form class="row" id="numForm">
@@ -1088,34 +956,16 @@ function viewScan() {
   <button type="button" class="sm" data-manual style="width:100%;margin-top:10px">${ic('plus')} Carte introuvable ? Ajoute-la à la main</button>
   <h2 id="resTitle" class="h" hidden>Résultats</h2>
   <div class="grid" id="res"></div>
-  <h2 class="h">${hic('deco.grade', 'grade')} Pré-grading (IA)</h2>
-  <div class="panel">
-    <div class="pg">
-      <label class="pgslot" id="pgF"><input type="file" accept="image/*" capture="environment" aria-label="Photo du recto"><span>Recto</span></label>
-      <label class="pgslot" id="pgB"><input type="file" accept="image/*" capture="environment" aria-label="Photo du verso"><span>Verso</span></label>
-    </div>
-    <p class="small">Carte hors sleeve, à plat sur fond sombre, lumière douce sans reflet, téléphone bien parallèle.</p>
-    <button class="main" id="pgGo" style="width:100%" disabled>Pré-grader</button>
-    <div class="status" id="pgSt" role="status"></div>
-  </div>`;
+`;
   featured().then(u => { const f = $('#scanFan'); if (f && u.length) f.outerHTML = fanHtml(u); });
+  $('#liveGo').addEventListener('click', openLive);
+  bindScanLangs(view);
   $('#shot').addEventListener('change', e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; });
   const drop = $('#drop');
   drop.addEventListener('dragover', e => e.preventDefault());
   drop.addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/')); if (f) scanFile(f); });
   $('#numForm').addEventListener('submit', e => { e.preventDefault(); findByNumber($('#numIn').value); });
   $('#nameForm').addEventListener('submit', e => { e.preventDefault(); findByName($('#nameIn').value); });
-  const pg = { F: null, B: null };
-  for (const k of ['F', 'B']) {
-    const slot = $('#pg' + k), inp = slot.querySelector('input');
-    inp.addEventListener('change', () => {
-      const f = inp.files[0]; if (!f) return; pg[k] = f;
-      slot.querySelector('img')?.remove();
-      const im = document.createElement('img'); im.src = URL.createObjectURL(f); im.alt = ''; slot.append(im); slot.classList.add('has');
-      $('#pgGo').disabled = !(pg.F && pg.B);
-    });
-  }
-  $('#pgGo').addEventListener('click', () => preGrade(pg.F, pg.B));
 }
 const ocrStatus = (t, err) => { const s = $('#ocrSt'); if (s) { s.innerHTML = t; s.className = 'status' + (err ? ' err' : ''); } };
 
@@ -1161,49 +1011,37 @@ async function ocrNumber(url, onStep) {
 }
 
 async function scanFile(file) {
-  const url = URL.createObjectURL(file);
-  $('#shotPrev').innerHTML = `<img src="${url}" alt="Carte photographiée">`;
+  const url = URL.createObjectURL(file); let L = scanLang === 'auto' ? baseLang() : scanLang;
+  $('#shotPrev').hidden = false; $('#shotPrev').innerHTML = `<img src="${url}" alt="Carte photographiée">`;
   const res = $('#res'); $('#resTitle').hidden = true; res.innerHTML = '';
-  const aiNote = $('#aiSt'); if (aiNote) { aiNote.textContent = ''; aiNote.hidden = true; }
-  const note = t => { if (aiNote) { aiNote.textContent = t; aiNote.hidden = !t; } };
   try {
-    if (S.gkey && navigator.onLine) {
-      ocrStatus('<span class="spin"></span> Reconnaissance de la carte par l\'IA…');
-      try {
-        const ai = await gemini(ID_PROMPT, [await shrink(file, 1600, 0.9)], 'id');
-        if (ai && ai.is_card === false) { ocrStatus('Je ne vois pas de carte Pokémon sur la photo. Recadre et réessaie.', true); return; }
-        const fin = finishOf(ai);
-        let lang = normLang(ai.language);
-        // Codes « CS… » / « CBB… » : toujours du chinois simplifié (Chine continentale)
-        if (/^c(s|bb)/i.test(ai.set_code || '') && isAsia(lang)) lang = 'zh-cn';
-        lastScan = { ai, lang, file };
-        const label = [ai.name, ai.number ? ai.number + (ai.total ? '/' + ai.total : '') : '', ai.set_name || ai.set_code, fin && fin !== 'normal' ? (fin === 'reverse' ? 'Reverse' : 'Holo') : '', lang && lang !== baseLang() ? langLbl(lang) : ''].filter(Boolean).join(' · ');
-        ocrStatus(`Reconnue : <b>${esc(label || '?')}</b>`);
-        if (ai.number) $('#numIn').value = ai.number + (ai.total ? '/' + ai.total : '');
-        // Carte japonaise, coréenne, chinoise… : ses propres extensions
-        if (isAsia(lang)) {
-          const l = await matchCardAsia(ai, lang);
-          // Pas dans la base (chinois simplifié surtout) : ajout à la main, prérempli avec ce qui a été lu
-          if (!l.some(c => c._s >= 5)) { showMatches([], ai, lang); return manualFromScan(); }
-          return showMatches(l, ai, lang);
-        }
-        const list = await matchCard(ai);
-        return showMatches(list, ai, lang && INTL.includes(lang) ? lang : '');
-      } catch (e) {
-        note('IA : ' + aiMsg(e) + ' Lecture du numéro à la place.');
+    ocrStatus('<span class="spin"></span> Reconnaissance de la carte…');
+    const vr = await visPhoto(file, p => ocrStatus(`<span class="spin"></span> Première fois : je charge les cartes connues… ${Math.round(p * 100)} %`)).catch(() => null);
+    const l = vr?.list; if (l?.length) L = vr.l;
+    if (isGood(l)) {
+      const top = l.filter(x => x[1] > l[0][1] - .12), name = i => { const [k, n] = visMeta.cards[i]; return k[0] === 'j' ? frNameOf({ name: n }, 'ja') : n; };
+      ocrStatus(`Reconnue : <b>${esc(name(l[0][0]))}</b> (${langLbl(L).toLowerCase()})`);
+      lastScan = { ai: { name: name(l[0][0]), name_fr: name(l[0][0]) }, lang: L, file, ref: { id: visMeta.cards[l[0][0]][0].slice(2), db: visMeta.cards[l[0][0]][0][0] === 'j' ? 'ja' : '' } };
+      const cn = L === 'zh-cn' || (isAsia(L) && visMeta.cards[l[0][0]][0][0] === 'f'), asia = isAsia(L) && !cn, lg = L === baseLang() ? '' : L;
+      const cards = (await Promise.all(top.map(async ([i, s]) => { const [k] = visMeta.cards[i], id = k.slice(2), j = k[0] === 'j'; const c = await (j ? getCardIn(id, asia && !cn ? L : 'ja') : getCard(id)).catch(() => null); return c && { ...c, _title: name(i), _s: s, _j: j, set: c.set }; }))).filter(Boolean);
+      if (cards.length) {
+        const own = lg ? ownedIdsL(lg) : ownedIds();
+        $('#resTitle').hidden = false; $('#resTitle').textContent = cards.length > 1 ? 'Ta carte (ou une autre édition)' : 'Ta carte';
+        res.innerHTML = cards.map(c => tileHtml(c, lg ? { owned: own.get(c.id) || 0, db: c._j ? (cn ? 'ja' : L) : '', lang: cn ? '' : lg, vars: ownedVarsL(lg).get(c.id) } : { owned: own.get(c.id) || 0 }).replace('<span class="n">', `<span class="n">${esc(c.set?.name || '')} · `)).join('') + manualBtn(cn ? `L'ajouter en ${langLbl(L).toLowerCase()}` : "Ce n'est pas la bonne : l'ajouter à la main");
+        if (!cn && (cards.length === 1 || cards[0]._s - cards[1]._s > VT.amb)) openCard(cards[0]._j ? refOf(cards[0].id, L, L) : cards[0].id, lg ? { lang: L } : {});
+        return;
       }
-    } else if (!S.gkey) {
-      note('Reconnaissance par l\'IA désactivée sur cet appareil (pas de clé Gemini) : lecture du numéro seulement.');
     }
-    ocrStatus('<span class="spin"></span> Lecture du numéro… (le 1er scan télécharge le module de lecture)');
+    lastScan = { ai: { name: '' }, lang: L, file };
+    ocrStatus('<span class="spin"></span> Pas reconnue à l\'image, je lis son numéro…');
     const r = await ocrNumber(url, (i, n) => ocrStatus(`<span class="spin"></span> Lecture du numéro… ${i}/${n}`));
-    if (!r) { ocrStatus('Numéro introuvable sur la photo. Tape-le à la main (ex. 111/103) ou cherche par nom. Astuce : cadre la carte seule, bien à plat, sans reflet sur le numéro.', true); $('#numIn').focus(); return; }
+    if (!r) { ocrStatus('Carte non reconnue. Cadre-la seule, bien à plat et sans reflet, ou cherche-la par nom.', true); return; }
     const val = `${r.number.padStart(3, '0')}/${r.total}`;
     $('#numIn').value = val;
     ocrStatus(`Numéro lu : <b>${esc(val)}</b>. Vérifie-le puis choisis ta carte.`);
     findByNumber(val);
   } catch {
-    ocrStatus('Lecture automatique impossible (connexion ?). Tape le numéro à la main.', true);
+    ocrStatus('Lecture impossible (connexion ?). Tape le numéro ou le nom.', true);
   } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
 }
 
@@ -1217,85 +1055,6 @@ async function findCandidates(n, total) {
   for (const set of details) for (const c of set?.cards || []) if (/^\d+$/.test(c.localId) && parseInt(c.localId, 10) === n) found.push({ ...c, set: { id: set.id, name: set.name, cardCount: set.cardCount } });
   return found;
 }
-async function matchCard(ai) {
-  const n = parseInt(String(ai.number || '').replace(/\D/g, ''), 10);
-  const total = parseInt(String(ai.total || '').replace(/\D/g, ''), 10);
-  const names = [...new Set([ai.name, ai.name_fr, ai.name_en].filter(Boolean))];
-  const sets = await getSets();
-  const setName = id => sets.find(s => s.id === id)?.name || '';
-  let cands = [];
-  if (Number.isFinite(n) && /^\d+$/.test(String(ai.number || '').trim())) cands = await findCandidates(n, Number.isFinite(total) ? total : null);
-  // Cartes promo (étoile noire « PROMO », numéro sans total comme « MEP 101 ») : elles sont rangées dans l'extension des promos
-  const promoCode = String(ai.set_code || '').toUpperCase().replace(/[^A-Z]/g, '');
-  if (Number.isFinite(n) && (/^(MEP|SVP|SWSHP|SMP)$/.test(promoCode) || /promo/i.test(ai.rarity || '') || !Number.isFinite(total))) {
-    const promoSets = /^(SVP)$/.test(promoCode) ? ['svp'] : /^(SWSHP)$/.test(promoCode) ? ['swshp'] : /^(SMP)$/.test(promoCode) ? ['smp'] : ['mep', 'svp'];
-    for (const sid of promoSets) {
-      const set = await getSet(sid).catch(() => null);
-      for (const c of set?.cards || []) if (parseInt(String(c.localId).replace(/\D/g, ''), 10) === n) cands.push({ ...c, set: { id: set.id, name: set.name, cardCount: set.cardCount } });
-    }
-  }
-  // Par le nom si le numéro ne suffit pas (numéro spécial TG/GG, illisible, extension absente)
-  if (cands.length !== 1 && names.length) {
-    for (const nm of names) {
-      const list = await api('/cards?name=' + encodeURIComponent(nm) + '&pagination:itemsPerPage=150', 24).catch(() => []) || [];
-      for (const c of list) { const sid = c.id.slice(0, c.id.lastIndexOf('-')); if (!isPocket(sid)) cands.push({ ...c, set: { id: sid, name: setName(sid) } }); }
-    }
-  }
-  const seen = new Set(); cands = cands.filter(c => !seen.has(c.id) && seen.add(c.id));
-  // Cartes sans image dans la base (promos récentes…) : scan Poképédia ou image TCGplayer
-  const fb = await getFallback();
-  cands = cands.map(c => c.image ? c : { ...c, image: fb[c.id]?.f ? 'ppd:' + fb[c.id].f : fb[c.id]?.p ? 'tcgp:' + fb[c.id].p : '' });
-  const nn = names.map(norm), sn = norm(ai.set_name), sc = norm(ai.set_code), locRaw = norm(ai.number);
-  const score = c => {
-    let s = 0; const cn = norm(c.name);
-    if (nn.some(a => a && a === cn)) s += 4; else if (nn.some(a => a && (cn.includes(a) || a.includes(cn)))) s += 2;
-    if (locRaw && norm(c.localId) === locRaw) s += 3; else if (Number.isFinite(n) && parseInt(c.localId, 10) === n) s += 2;
-    const csn = norm(c.set?.name);
-    if (sn && csn && (csn === sn || csn.includes(sn) || sn.includes(csn))) s += 3;
-    if (sc && norm(c.set?.id) === sc) s += 2;
-    if (Number.isFinite(total) && c.set?.cardCount?.official === total) s += 1;
-    return s;
-  };
-  return cands.map(c => ({ ...c, _s: score(c) })).sort((a, b) => b._s - a._s).slice(0, 60);
-}
-// Carte japonaise, coréenne, chinoise… reconnue par l'IA : code d'extension imprimé + numéro, sinon total, sinon le Pokémon
-async function matchCardAsia(ai, L) {
-  DEX ||= await getDex(); await getDexNames();
-  const n = parseInt(String(ai.number || '').replace(/\D/g, ''), 10);
-  const total = parseInt(String(ai.total || '').replace(/\D/g, ''), 10);
-  const lid = Number.isFinite(n) ? String(n).padStart(3, '0') : null;
-  const code = String(ai.set_code || '').trim().replace(/\s+/g, '');
-  const [own, ja] = await Promise.all([getSetsIn(L).catch(() => []), L === 'ja' ? [] : getSetsIn('ja').catch(() => [])]);
-  const pool = [...new Map([...own, ...ja].map(s => [s.id.toLowerCase(), s])).values()];
-  const cands = [];
-  const push = (c, sc) => { if (c && !cands.some(x => x.id === c.id)) cands.push({ ...c, _s: sc }); };
-  if (code && lid) for (const s of pool.filter(s => s.id.toLowerCase() === code.toLowerCase())) push(await getCardIn(`${s.id}-${lid}`, L).catch(() => null), 10);
-  if (!cands.length && lid && Number.isFinite(total) && L !== 'zh-cn') {
-    for (const s of pool.filter(s => (s.cardCount?.official || 0) === total).slice(0, 10)) {
-      const d = await getSetIn(s.id, L).catch(() => null);
-      const c = d?.cards?.find(x => lid3(x.localId) === lid);
-      if (c) push({ ...c, set: { id: d.id, name: d._en || d.name } }, 6);
-    }
-  }
-  if (cands.length !== 1) {
-    const r = resolveDex(ai.name_fr || '') || resolveDex(ai.name_en || '');
-    const dn = r?.n || matchDexL(ai.name, L)[0] || matchDexL(ai.name, 'ja')[0];
-    if (dn) for (const c of await cardsByDex(dn, L).catch(() => [])) push({ ...c, set: c.set?.id ? c.set : { id: setOfId(c.id), name: setOfId(c.id) } }, lid && lid3(c.localId) === lid ? 5 : 1);
-  }
-  return cands.sort((a, b) => b._s - a._s).slice(0, 60).map(c => ({ ...c, _title: frNameOf(c, c._jaData ? 'ja' : L) }));
-}
-function showMatches(list, ai, lang) {
-  const res = $('#res'); $('#resTitle').hidden = false;
-  const L = lang && lang !== baseLang() ? lang : '', asia = isAsia(L);
-  if (!list.length) { $('#resTitle').textContent = 'Résultats'; res.innerHTML = `${manualBtn()}<p class="empty">Carte reconnue mais introuvable dans la base (extension très récente ?). ${asia ? `Cherche-la dans Extensions → ${esc(langTag(L))}, ou par Pokémon.` : 'Essaie la recherche par nom.'}</p>`; if (ai?.name && !asia) $('#nameIn').value = ai.name; return; }
-  const own = L ? ownedIdsL(L) : ownedIds();
-  const top = list[0], sure = top._s >= 7 && (list.length === 1 || list[1]._s < top._s);
-  $('#resTitle').textContent = sure ? 'Ta carte' : list.length > 1 ? 'Choisis ta carte' : 'Ta carte';
-  const fin = finishOf(ai) || '';
-  res.innerHTML = list.map(c => tileHtml(c, L ? { owned: own.get(c.id) || 0, variant: fin, db: asia ? L : '', lang: L, vars: ownedVarsL(L).get(c.id) } : { owned: own.get(c.id) || 0, variant: fin }).replace('<span class="n">', `<span class="n">${esc(c.set?.name || '')} · `)).join('') + manualBtn("Ce n'est pas la bonne : l'ajouter à la main");
-  if (sure || list.length === 1) openCard(asia ? refOf(top.id, L, L) : top.id, { variant: fin, ...(L ? { lang: L, detLang: true } : {}) });
-}
-
 async function findByNumber(raw) {
   const m = String(raw).match(/(\d{1,3})\s*\/?\s*(\d{2,3})?/);
   const res = $('#res'); $('#resTitle').hidden = false; $('#resTitle').textContent = 'Résultats';
@@ -1310,57 +1069,6 @@ async function findByNumber(raw) {
     res.innerHTML = found.length ? found.map(c => tileHtml(c, { owned: own.get(c.id) || 0 }).replace('<span class="n">', `<span class="n">${esc(c.set.name)} · `)).join('') : '<p class="empty">Aucune carte trouvée avec ce numéro. Vérifie le total après le « / » ou cherche par nom.</p>';
     if (found.length === 1) openCard(found[0].id);
   } catch { res.innerHTML = '<p class="empty">Impossible de joindre la base de cartes. Vérifie ta connexion.</p>'; }
-}
-
-// --- Pré-grading ---
-const PG_PROMPT = `Tu es un gradeur expert de cartes Pokémon TCG (standards PSA, PCA, CGC). Image 1 = RECTO, image 2 = VERSO de la même carte, photos de téléphone.
-1) Identifie la carte (nom, numéro, extension).
-2) Évalue sévèrement : centrage (ratios gauche/droite et haut/bas, recto et verso), 4 coins, 4 bords, surface (rayures, griffes, plis, voile, défauts d'impression). Au moindre doute, baisse la note.
-3) Liste chaque défaut visible. N'invente pas de défaut.
-4) Note globale par demi-points et fourchette PSA probable. Dis si la gradation vaut le coup (frais ~20 à 30 € par carte).
-5) Si la photo empêche d'évaluer (flou, reflet, sleeve, angle), dis-le.
-Réponds UNIQUEMENT en JSON, en français :
-{"card":{"name":"","number":"025","total":"132","set_name":""},"centering":{"front":"55/45 · 50/50","back":"60/40 · 52/48","score":9},"corners":{"score":9,"notes":""},"edges":{"score":9,"notes":""},"surface":{"score":8.5,"notes":""},"defects":[{"side":"recto|verso","where":"coin haut droit","what":"blanchiment léger"}],"grade":8.5,"psa_range":"8 à 9","worth_grading":"oui|non|à voir","why":"","photo_issues":[""]}`;
-async function preGrade(fFile, bFile) {
-  const st = $('#pgSt');
-  if (!S.gkey) { st.className = 'status err'; st.innerHTML = 'Il faut ta clé Gemini gratuite : <a href="#reglages">Réglages</a>.'; return; }
-  $('#pgGo').disabled = true; st.className = 'status'; st.innerHTML = '<span class="spin"></span> Analyse recto/verso… (10 à 40 s)';
-  try {
-    const d = await gemini(PG_PROMPT, [await shrink(fFile, 2000, 0.92), await shrink(bFile, 2000, 0.92)], 'grade');
-    st.innerHTML = '';
-    showGrade(d);
-  } catch (e) { st.className = 'status err'; st.textContent = aiMsg(e); }
-  finally { $('#pgGo').disabled = false; }
-}
-function showGrade(d) {
-  const sh = $('#sheet'), body = $('#sheetBody');
-  sh.hidden = false; document.body.style.overflow = 'hidden';
-  const sc = v => { const n = Number(v); return Number.isFinite(n) ? String(Math.round(n * 2) / 2).replace('.', ',') : '–'; };
-  const bar = (l, o) => { const v = Number(o?.score); const w = Number.isFinite(v) ? Math.max(0, Math.min(10, v)) * 10 : 0; return `<div class="gbar"><span>${l}</span><span class="bar"><i style="width:${w}%"></i></span><b>${sc(v)}</b></div>${o?.notes ? `<p class="small" style="margin:0 0 6px">${esc(o.notes)}</p>` : ''}`; };
-  const c = d.card || {};
-  const wg = String(d.worth_grading || '').toLowerCase();
-  const defs = Array.isArray(d.defects) ? d.defects.filter(x => x && (x.what || x.where)) : [];
-  const issues = Array.isArray(d.photo_issues) ? d.photo_issues.filter(Boolean) : [];
-  body.innerHTML = `
-    <h3 id="sheetTitle" style="font:800 22px Archivo;margin:0">${esc(c.name || 'Carte')}</h3>
-    <div class="muted">${esc([c.number && c.total ? c.number + '/' + c.total : c.number, c.set_name].filter(Boolean).join(' · '))}</div>
-    <div class="hero" style="margin:14px 0"><span class="small">Note estimée</span><span class="v">${sc(d.grade)}</span><span>${d.psa_range ? 'PSA probable : ' + esc(d.psa_range) : ''}</span></div>
-    <div class="panel">
-      ${bar('Centrage', d.centering)}
-      <p class="small" style="margin:0 0 8px">Recto ${esc(d.centering?.front || '?')} · Verso ${esc(d.centering?.back || '?')} (PSA 10 ≈ 55/45 recto, 75/25 verso)</p>
-      ${bar('Coins', d.corners)}${bar('Bords', d.edges)}${bar('Surface', d.surface)}
-    </div>
-    <h2>Défauts repérés</h2>
-    ${defs.length ? `<ol style="margin:0;padding-left:1.3em">${defs.map(x => `<li><b>${esc(x.what || 'défaut')}</b> — ${esc(x.where || '')} ${x.side ? '(' + esc(x.side) + ')' : ''}</li>`).join('')}</ol>` : '<p class="small">Aucun défaut net sur les photos.</p>'}
-    <div class="panel" style="margin-top:14px"><b class="chg ${wg.startsWith('oui') ? 'up' : wg.startsWith('non') ? 'down' : ''}">Gradation : ${esc(d.worth_grading || 'à voir')}</b><p style="margin:6px 0 0">${esc(d.why || '')}</p></div>
-    ${issues.length ? `<p class="small" style="margin-top:12px"><b>Photos :</b> ${issues.map(esc).join(' · ')}</p>` : ''}
-    <p class="small" style="margin-top:12px">Estimation sur photos : un écart d'un demi-point ou plus avec un vrai gradeur est normal, surtout pour la surface.</p>
-    <button class="main" id="pgCard" style="width:100%;margin-top:6px">Voir la fiche et le prix de la carte</button>`;
-  $('#pgCard').addEventListener('click', async ev => {
-    ev.target.disabled = true; ev.target.innerHTML = '<span class="spin"></span> Recherche…';
-    const list = await matchCard({ name: c.name, number: c.number, total: c.total, set_name: c.set_name }).catch(() => []);
-    if (list.length) openCard(list[0].id); else { ev.target.textContent = 'Carte introuvable dans la base'; }
-  });
 }
 
 async function findByName(q) {
@@ -1404,7 +1112,7 @@ async function manualFromScan() {
   await getDexNames();
   const r = resolveDex(ai.name_fr || '') || resolveDex(ai.name_en || ''), n = r?.n || matchDexL(ai.name, lang)[0];
   const photo = await shrink(file, 700, 0.8).then(toDataUrl).catch(() => '');
-  openManual({ name: DEX?.species?.[n]?.[0] || ai.name_fr || ai.name || '', lang, code: ai.set_code || '', num: ai.number || '', off: ai.total || '', ill: ai.illustrator || '', photo });
+  openManual({ name: DEX?.species?.[n]?.[0] || ai.name_fr || ai.name || '', lang, code: ai.set_code || '', num: ai.number || '', off: ai.total || '', ill: ai.illustrator || '', photo, ref: lastScan.ref });
 }
 async function openManual(o = {}) {
   DEX ||= await getDex(); await getDexNames();
@@ -1443,6 +1151,8 @@ async function openManual(o = {}) {
     if (my !== run || !$('#mRefs')) return;
     l.sort((x, y) => y.s - x.s || x.i - y.i);
     if (l[0]?.s === 3) ref = refOf(l[0].c.id, l[0].db, '');
+    // Illustration reconnue au scan : déjà choisie, en tête de liste
+    const rk = o.ref && l.findIndex(x => x.c.id === o.ref.id && x.db === o.ref.db); if (rk >= 0 && o.ref) { l.unshift(...l.splice(rk, 1)); ref = refOf(o.ref.id, o.ref.db, ''); }
     const draw = max => {
       box.innerHTML = l.length ? `<div class="grid" style="margin-top:10px">${l.slice(0, max).map(({ c, db }) => `<button type="button" class="tile" data-mref="${esc(refOf(c.id, db, ''))}"><div class="im"><img loading="lazy" src="${esc(imgOf(c))}" alt=""></div><span class="t">${esc(c._title || c.name)}</span><span class="n">${esc((db ? 'JP · ' : '') + setCode(c.set).toUpperCase() + ' ' + c.localId)}</span></button>`).join('')}</div>${l.length > max ? '<button type="button" class="sm" id="mMore" style="width:100%;margin-top:8px">Voir les autres versions</button>' : ''}` : '<p class="small">Aucune version connue : ta photo servira d\'image.</p>';
       box.querySelectorAll('[data-mref]').forEach(b => b.addEventListener('click', () => { ref = ref === b.dataset.mref ? null : b.dataset.mref; mark(); }));
@@ -1471,6 +1181,247 @@ async function openManual(o = {}) {
   if (o.name) refs();
 }
 const num1 = v => num(String(v || '').trim().replace(',', '.'));
+
+// ---------- Scan en direct ----------
+// Scan en direct, à la chaîne. Tout se passe sur l'appareil (vision-worker.js) ; les prix viennent de la base
+// quotidienne de toutes les cartes (branche « prix », gardée hors ligne), puis sont affinés avec la fiche de la carte.
+const VT = { ok: .55, sure: .64, amb: .035 }; // score minimal, score sûr, écart sous lequel deux cartes sont « à départager »
+// Entre les deux scores, la première carte doit se détacher nettement (mesuré sur de vraies photos : juste ≥ 0,58, fausse ≤ 0,56)
+const isGood = l => !!l?.[0] && (l[0][1] >= VT.sure || (l[0][1] >= VT.ok && l[0][1] - (l[1]?.[1] ?? 0) >= .045));
+let visP = null, visMeta = null, visW = null, visN = 0;
+const visWait = new Map();
+function vision(onLoad) {
+  if (onLoad) vision.cb = onLoad;
+  return visP ||= (async () => {
+    const m = visMeta = await (await fetch('data/vision/cards.json', { cache: 'no-cache' })).json();
+    visW = new Worker('vision-worker.js?v=' + m.v);
+    await new Promise((ok, ko) => {
+      visW.onmessage = ({ data: d }) => {
+        if (d.t === 'load') return vision.cb?.(d.p);
+        if (d.t === 'ready') return ok();
+        const w = visWait.get(d.n); visWait.delete(d.n);
+        if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
+      };
+      visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
+    });
+  })().catch(e => { visP = null; visW?.terminate(); throw e; });
+}
+const visLook = img => new Promise((ok, ko) => { const n = ++visN; visWait.set(n, [ok, ko]); visW.postMessage({ t: 'look', n, px: img.data, W: img.width, H: img.height }, [img.data.buffer]); });
+// Langue des cartes scannées : la même illustration existe en français et en japonais, seul le texte change
+const SCAN_LANGS = ['auto', 'fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
+let scanLang = 'auto', scanZh = 'zh-cn';
+const scanLangHtml = () => `<div class="seg seg-s langseg lvlangs" role="group" aria-label="Langue des cartes à scanner">${SCAN_LANGS.map(l => `<button type="button" data-sl="${l}" aria-pressed="${l === scanLang}" title="${l === 'auto' ? 'Langue lue sur la carte' : esc(langLbl(l))}">${l === 'auto' ? 'Auto' : langTag(l)}</button>`).join('')}</div>`;
+// Langue lue sur la carte par le petit réseau (scores cumulés sur plusieurs images)
+const NET_LANGS = ['fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
+function readLang(rs) {
+  if (scanLang !== 'auto') return { l: scanLang, p: 1 };
+  // À alphabet égal, le réseau confond encore les langues européennes : le français (langue de l'appli) passe d'abord, puis l'anglais ;
+  // les autres demandent une preuve plus nette. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
+  const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -1.2, it: -1.2, es: -1.2, pt: -1.2, th: -.8, id: -1, ko: -.3 };
+  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'), zi = NET_LANGS.indexOf(scanZh);
+  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? 1 : prior[l] || 0));
+  const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
+  return { l: NET_LANGS[i], p: 1 / z };
+}
+// Cartes possibles pour une langue : base européenne (f) ou japonaise (j) ; chinois simplifié : les deux
+function candsOf(r, l) {
+  if (l === 'zh-cn') return [...r.f, ...r.j].sort((a, b) => b[1] - a[1]);
+  if (!isAsia(l)) return r.f;
+  return (r.f[0]?.[1] ?? 0) > (r.j[0]?.[1] ?? 0) + .08 ? r.f : r.j;
+}
+function bindScanLangs(root, fn) { root.querySelectorAll('[data-sl]').forEach(b => b.addEventListener('click', () => { scanLang = b.dataset.sl; idb.set('scanLang', scanLang).catch(() => {}); document.querySelectorAll('[data-sl]').forEach(x => x.setAttribute('aria-pressed', x.dataset.sl === scanLang)); fn?.(); })); }
+
+// Base de prix du jour
+let pxDb = null, pxP = null;
+const priceDb = () => pxP ||= (async () => {
+  try { pxDb = await idb.get('pxdb'); } catch {}
+  if (pxDb?.got !== today() || pxDb?.d !== today()) try {
+    const r = await fetch('https://raw.githubusercontent.com/tokyoto57/pokeloupe/prix/prices.json'); if (!r.ok) throw 0;
+    pxDb = { ...await r.json(), got: today() }; idb.set('pxdb', pxDb).catch(() => {});
+  } catch { pxP = null; }
+  return pxDb;
+})();
+
+// --- Carte reconnue ---
+const itemKey = it => it.k + '|' + it.lang;
+function makeItem(i, lang, alts) {
+  const [k, name] = visMeta.cards[i], id = k.slice(2), db = k[0] === 'j' ? 'ja' : '', cn = lang === 'zh-cn' || (isAsia(lang) && !db);
+  const it = { k, id, db, lang, name: db ? frNameOf({ name }, 'ja') : name, set: setOfId(id), num: id.slice(id.lastIndexOf('-') + 1), cn, qty: 1, variant: 'normal', alts: alts || [], at: Date.now() };
+  it.v = cn ? null : pxDb?.p?.[k]?.[0] ?? null;
+  return it;
+}
+// Fiche complète en arrière-plan : versions, image, prix exact dans la langue
+async function fillItem(it) {
+  let card;
+  if (it.cn) {
+    const mp = await manPx(), hit = Object.entries(mp).find(([, x]) => it.lang === 'zh-cn' && x.r?.includes(it.id)), r = hit ? hit[0].split('-') : null;
+    it.pid = hit ? 'perso-' + hit[0] : `perso-${it.lang.replace('-', '')}.${(it.db || 'f') + it.id.replace(/[^\w.]/g, '')}-1`;
+    it.p = { name: it.name.replace(/-ex$/i, '-ex'), lang: it.lang, code: r ? r[0].toUpperCase() : '', num: r?.[1] || '', off: null, dex: resolveDex(it.name)?.n || null, photo: '', ref: { id: it.id, db: it.db } };
+    card = await persoCard(it.p, it.pid);
+  } else card = await (it.db ? getCardIn(it.id, isAsia(it.lang) ? it.lang : 'ja') : getCard(it.id));
+  if (!card) return null;
+  const vs = cardVars(card), known = vs.filter(x => x[2]);
+  if (!it.vars) it.variant = (known[0] || vs[0])[0];
+  it.vars = known.map(x => [x[0], x[1]]); it.card = card;
+  it.img = imgOf(card); it.setName = it.cn ? (it.p.code || 'Édition non répertoriée') : card.set?.name || it.set; if (it.p?.num) it.num = it.p.num;  it.off = card.set?.cardCount?.official || null; it.rar = card.rarity || ''; if (!it.db && !it.cn) it.name = card.name;
+  it.v = priceFor(card, it.variant, it.lang).value ?? (it.cn ? null : it.v);
+  return it;
+}
+
+// --- Session ---
+let sess = [];
+const saveSess = () => idb.set('scanSess', sess.map(({ card, ...x }) => x)).catch(() => {});
+const sessTot = () => ({ n: sess.reduce((a, x) => a + x.qty, 0), v: sess.reduce((a, x) => a + (x.v || 0) * x.qty, 0) });
+async function addSession(btn) {
+  if (!sess.length) return;
+  btn.disabled = true; let ok = 0; const ko = [];
+  for (const it of sess) {
+    btn.innerHTML = `<span class="spin"></span> ${ok + ko.length + 1}/${sess.length}`;
+    try {
+      if (!it.card && !await fillItem(it)) throw 0;
+      const id = it.card.id, lg = it.lang === baseLang() ? '' : it.lang;
+      upsert(it.card, it.variant, { qty: (S.coll[ownedKey(id, it.variant, lg)]?.qty || 0) + it.qty }, lg); ok += it.qty;
+    } catch { ko.push(it); }
+  }
+  sess = ko; saveSess(); refreshCurrent();
+  toast(ko.length ? `${ok} ajoutée${ok > 1 ? 's' : ''}, ${ko.length} en attente (connexion ?)` : `${ok} carte${ok > 1 ? 's' : ''} dans ton classeur`);
+  return ko.length;
+}
+
+// --- Écran de scan ---
+async function openLive() {
+  const el = document.createElement('div'); el.className = 'live'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Scan en direct');
+  el.innerHTML = `<video playsinline muted autoplay></video><canvas class="lvq"></canvas><div class="lvframe" aria-hidden="true"></div>
+    <div class="lvtop"><button type="button" class="lvbox" id="lvOpen"><span>Total du scan</span><b id="lvTot">0,00 €</b><small id="lvN">0 carte</small></button><button type="button" class="lvx" id="lvClose" aria-label="Fermer">✕</button></div>
+    <div class="lvst" id="lvSt" role="status">Démarrage…</div>
+    <div class="lvcard" id="lvCard" hidden></div>
+    <div class="lvbot">${scanLangHtml()}<div class="lvbtns"><button type="button" id="lvPause">Pause</button><button type="button" id="lvTorch" hidden>Lampe</button><button type="button" class="main" id="lvList">Voir et ajouter</button></div></div>
+    <div class="lvlist" id="lvSheet" hidden></div>`;
+  document.body.append(el); document.body.style.overflow = 'hidden';
+  const q$ = s => el.querySelector(s), vid = q$('video'), st = t => { q$('#lvSt').innerHTML = t; }, cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let stream = null, dead = false, paused = false, cur = null, wake = null;
+  const close = () => { dead = true; stream?.getTracks().forEach(t => t.stop()); wake?.release?.().catch(() => {}); removeEventListener('hashchange', close); el.remove(); document.body.style.overflow = ''; if (location.hash.slice(1) === 'scan') viewScan(); };
+  addEventListener('hashchange', close);
+  const head = () => { const t = sessTot(); q$('#lvTot').textContent = eur(t.v); q$('#lvN').textContent = `${t.n} carte${t.n > 1 ? 's' : ''}`; q$('#lvList').textContent = t.n ? `Voir et ajouter (${t.n})` : 'Voir et ajouter'; q$('#lvList').disabled = !t.n; };
+  const showCur = () => {
+    const it = cur, b = q$('#lvCard'); if (!it) { b.hidden = true; return; }
+    b.hidden = false;
+    const vs = (it.vars || []).length > 1 ? `<div class="lvv">${it.vars.map(([v, l]) => `<button type="button" data-lv="${v}" aria-pressed="${v === it.variant}">${esc(l)}</button>`).join('')}</div>` : '';
+    b.innerHTML = `<div class="lvp${it.v == null ? ' no' : ''}">${it.v == null ? 'Pas de prix' : eur(it.v)}</div><div class="lvi">${it.img ? `<img src="${esc(it.img)}" alt="">` : '<span class="lvph"></span>'}<div><b>${esc(it.name)}</b><span>${esc(it.setName || it.set)} · ${esc(it.num)}${it.off ? '/' + it.off : ''}</span><span>${esc(it.rar || '')}</span></div><em>×${it.qty}</em></div>${vs}
+      <div class="lvv"><select data-ll aria-label="Langue de la carte"${it.unsure ? ' class="warn"' : ''}>${NET_LANGS.map(l => `<option value="${l}"${l === it.lang ? ' selected' : ''}>${esc(langLbl(l))}${it.unsure && l === it.lang ? ' ?' : ''}</option>`).join('')}</select>${it.alts.length ? '<button type="button" data-la="alt">Autre édition ?</button>' : ''}<button type="button" data-la="undo">Annuler</button><button type="button" data-la="more">Fiche</button></div>`;
+  };
+  const list = () => {
+    const b = q$('#lvSheet'); if (!sess.length) { b.hidden = true; return; }
+    const t = sessTot(); b.hidden = false;
+    b.innerHTML = `<div class="lvlh"><b>${t.n} carte${t.n > 1 ? 's' : ''} · ${eur(t.v)}</b><button type="button" data-la="back">Continuer à scanner</button></div><div class="lvrows">${sess.map((it, i) => `<div class="lvrow">${it.img ? `<img src="${esc(it.img)}" alt="">` : '<span class="lvph"></span>'}<div><b>${esc(it.name)}</b><span>${esc(it.setName || it.set)} · ${esc(it.num)} · ${langTag(it.lang)}</span>${(it.vars || []).length > 1 ? `<select data-rv="${i}" aria-label="Version">${it.vars.map(([v, l]) => `<option value="${v}"${v === it.variant ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : ''}</div><div class="lvq2"><b>${eur(it.v)}</b><span><button type="button" data-rm="${i}" aria-label="Un de moins">−</button>${it.qty}<button type="button" data-rp="${i}" aria-label="Un de plus">+</button></span></div></div>`).join('')}</div><button type="button" class="main big" data-la="add">Tout ajouter au classeur</button><button type="button" class="sm" data-la="clear">Vider la liste sans ajouter</button>`;
+  };
+  const setVar = (it, v) => { it.variant = v; if (it.card) it.v = priceFor(it.card, v, it.lang).value ?? it.v; else it.v = pxDb?.p?.[it.k]?.[v === 'reverse' ? 1 : 0] ?? it.v; saveSess(); head(); };
+  const push = (i, alts, L, r, lp = 1) => {
+    const it = Object.assign(makeItem(i, L, alts), { r, unsure: lp < .6 }), old = sess.find(x => itemKey(x) === itemKey(it));
+    if (old) { old.qty++; old.alts = it.alts; old.r = r; sess = [old, ...sess.filter(x => x !== old)]; cur = old; } else { sess.unshift(it); cur = it; }
+    const c = cur; showCur(); head(); saveSess(); navigator.vibrate?.(35); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 260);
+    if (!c.card) getSets().then(l => { if (!c.setName) { c.setName = l.find(s => s.id === c.set)?.name; if (cur === c) showCur(); } }).catch(() => {});
+    if (!c.card) fillItem(c).then(r => { if (r) { saveSess(); head(); if (cur === c) showCur(); if (!q$('#lvSheet').hidden) list(); } }).catch(() => {});
+  };
+  const take = it => { it.qty--; if (it.qty <= 0) sess = sess.filter(x => x !== it); saveSess(); head(); };
+  el.addEventListener('click', async e => {
+    const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
+    if (d.lv && cur) { setVar(cur, d.lv); showCur(); }
+    else if (d.la === 'undo' && cur) { take(cur); cur = null; showCur(); }
+    else if (d.la === 'more' && cur) { const it = cur; if (it.cn && !Object.values(S.coll).some(x => x.id === it.pid)) return toast('Ajoute-la d\'abord au classeur pour voir sa fiche'); close(); openCard(refOf(it.pid || it.id, it.pid ? 'perso' : it.db ? it.lang : '', it.lang), { lang: it.lang }); }
+    else if (d.la === 'alt' && cur) {
+      const b = q$('#lvCard'), it = cur;
+      b.innerHTML = `<div class="lvv">Touche la bonne édition :</div><div class="lvalts">${it.alts.map(([i]) => { const [k, nm] = visMeta.cards[i], id = k.slice(2); return `<button type="button" data-pick="${i}"><b>${esc(id)}</b><span>${esc(k[0] === 'j' ? frNameOf({ name: nm }, 'ja') : nm)}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span></button>`; }).join('')}</div>`;
+      it.alts.forEach(([i]) => { const [k] = visMeta.cards[i], id = k.slice(2); (k[0] === 'j' ? getCardIn(id, 'ja') : getCard(id)).then(c => { const x = b.querySelector(`[data-pick="${i}"]`); if (x && c) x.innerHTML = `<img src="${esc(imgOf(c))}" alt=""><b>${esc(c.set?.name || id)}</b><span>${esc(c.localId)}${c.set?.cardCount?.official ? '/' + c.set.cardCount.official : ''}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span>`; }).catch(() => {}); });
+    }
+    else if (d.pick) { const o = cur, all = o.alts; take(o); push(+d.pick, all, o.lang, o.r); }
+    else if (d.la === 'back') q$('#lvSheet').hidden = true;
+    else if (d.la === 'clear') { sess = []; cur = null; saveSess(); head(); showCur(); list(); }
+    else if (d.la === 'add') { const left = await addSession(t); cur = null; showCur(); head(); if (left) list(); else q$('#lvSheet').hidden = true; }
+    else if (d.rm != null) { const it = sess[+d.rm]; take(it); if (cur === it && !it.qty) { cur = null; showCur(); } list(); }
+    else if (d.rp != null) { sess[+d.rp].qty++; saveSess(); head(); list(); }
+    else if (t.id === 'lvClose') close();
+    else if (t.id === 'lvList' || t.id === 'lvOpen') list();
+    else if (t.id === 'lvPause') { paused = !paused; t.textContent = paused ? 'Reprendre' : 'Pause'; if (paused) { vid.pause(); st('En pause'); } else vid.play().catch(() => {}); }
+    else if (t.id === 'lvTorch') { const on = t.getAttribute('aria-pressed') !== 'true'; stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => t.setAttribute('aria-pressed', on)).catch(() => {}); }
+  });
+  el.addEventListener('change', e => {
+    if (e.target.dataset?.ll != null && cur) { const o = cur, l = e.target.value, c = o.r ? candsOf(o.r, l) : []; if (!c.length) return; if (l.startsWith('zh-')) { scanZh = l; idb.set('scanZh', l).catch(() => {}); } take(o); return push(c[0][0], c.slice(0, 5).map(([i]) => [i]), l, o.r); }
+    const i = e.target.dataset?.rv; if (i != null) { setVar(sess[+i], e.target.value); list(); } });
+  let votes = [], locked = null, gone = 0;
+  bindScanLangs(el, () => { votes = []; locked = null; });
+  head();
+  priceDb().then(() => { for (const x of sess) x.v ??= x.cn ? null : pxDb?.p?.[x.k]?.[0] ?? null; if (!dead) head(); });
+  DEX ||= await getDex().catch(() => null); getDexNames();
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('nocam');
+    const cam = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    cam.catch(() => {});
+    const load = vision(p => { if (!dead) st(`<span class="spin"></span> Première fois : je charge les cartes connues… ${Math.round(p * 100)} %`); });
+    load.catch(() => {});
+    stream = await cam; if (dead) return stream.getTracks().forEach(t => t.stop());
+    vid.srcObject = stream; await vid.play().catch(() => {});
+    if (stream.getVideoTracks()[0].getCapabilities?.().torch) q$('#lvTorch').hidden = false;
+    navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
+    await load;
+  } catch (e) {
+    if (dead) return;
+    st(/NotAllowed|Permission/.test(e.name + e.message) ? 'Caméra refusée. Autorise-la pour ce site dans Réglages iPhone → Safari → Appareil photo, puis rouvre le scan.' : e.message === 'nocam' || /NotFound/.test(e.name) ? 'Pas de caméra utilisable ici.' : 'Chargement impossible (connexion ?). Ferme et réessaie.'); return;
+  }
+  const quadCv = q$('.lvq'), qx = quadCv.getContext('2d');
+  while (!dead) {
+    if (paused || !vid.videoWidth || document.hidden || !q$('#lvSheet').hidden) { await sleep(150); continue; }
+    // Zone analysée : un peu plus large que le cadre affiché, au format 5:7
+    const f = q$('.lvframe').getBoundingClientRect(), vw = vid.videoWidth, vh = vid.videoHeight, bw = el.clientWidth, bh = el.clientHeight, sc = Math.max(bw / vw, bh / vh);
+    const w = f.width / .8, h = w * 1.4, x = f.left + f.width / 2 - w / 2, y = f.top + f.height / 2 - h / 2;
+    cv.width = 720; cv.height = 1008; cx.fillStyle = '#777'; cx.fillRect(0, 0, 720, 1008);
+    const ox = (bw - vw * sc) / 2, oy = (bh - vh * sc) / 2;
+    cx.setTransform(720 / w, 0, 0, 1008 / h, 0, 0); cx.drawImage(vid, ox - x, oy - y, vw * sc, vh * sc); cx.setTransform(1, 0, 0, 1, 0, 0);
+    let r; try { r = await visLook(cx.getImageData(0, 0, 720, 1008)); } catch { st('Erreur de lecture'); await sleep(500); continue; }
+    if (dead) break; if (paused) continue;
+const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
+    el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
+    quadCv.width = bw; quadCv.height = bh;
+    const good = isGood(r.f) || isGood(r.j);
+    if (r.p >= .5) { qx.strokeStyle = good ? '#35d07f' : 'rgba(255,255,255,.75)'; qx.lineWidth = 3; qx.lineJoin = 'round'; qx.beginPath(); for (let k = 0; k < 4; k++) qx.lineTo(x + r.q[k * 2] * w / 720, y + r.q[k * 2 + 1] * h / 1008); qx.closePath(); qx.stroke(); }
+    if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
+    gone = 0; votes.push(good ? r : null); if (votes.length > 6) votes.shift();
+    if (!good) { if (votes.length >= 6 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
+    // Même carte que la dernière reconnue : on attend la suivante
+    if (locked && [r.f[0], r.j[0]].some(x => x && locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
+    // Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 3 fois
+    const vs = votes.filter(Boolean), { l: L, p: lp } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
+    for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
+    const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0], lead = ls.filter(v => v.size && Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length;
+    if (lead >= 3 && rk[0][1] / n >= VT.ok - .04) {
+      const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
+      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp); st('Reconnue');
+    } else st('Je lis la carte…');
+    await sleep(10);
+  }
+}
+
+// --- Une seule photo (galerie ou appareil) : même reconnaissance, sur plusieurs recadrages ---
+async function visPhoto(file, onLoad) {
+  await vision(onLoad); DEX ||= await getDex().catch(() => null); await getDexNames(); await priceDb();
+  const u = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = u; });
+    const W = im.naturalWidth, H = im.naturalHeight, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 720; c.height = 1008;
+    const fit = Math.max(W, H / 1.4), all = []; let hit = null;
+    const at = async (cx0, cy0, w) => { const h = w * 1.4; g.fillStyle = '#777'; g.fillRect(0, 0, 720, 1008); g.drawImage(im, (w / 2 - cx0) * 720 / w, (h / 2 - cy0) * 1008 / h, W * 720 / w, H * 1008 / h); const r = await visLook(g.getImageData(0, 0, 720, 1008)); all.push(r); const s = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0); if (s > (hit?.s ?? 0)) hit = { r, s, q: r.q, cx0, cy0, w }; };
+    for (const k of [1, .75, 1.2, .55]) { await at(W / 2, H / 2, Math.min(fit, W * 1.25) * k); if (hit?.s > .7) break; }
+    // Recentrage sur la carte trouvée
+    if (hit) { const { q, cx0, cy0, w } = hit, px = [0, 2, 4, 6].reduce((a, k) => a + q[k], 0) / 4, py = [1, 3, 5, 7].reduce((a, k) => a + q[k], 0) / 4; await at(cx0 + (px / 720 - .5) * w, cy0 + (py / 1008 - .5) * w * 1.4, Math.max(60, Math.hypot(q[2] - q[0], q[3] - q[1]) / 720 * w / .75)); }
+    if (!hit) return { l: baseLang(), list: [] };
+    const { l } = readLang([hit.r]), best = new Map(); for (const r of all) for (const [i, s] of candsOf(r, l)) if (s > (best.get(i) ?? 0)) best.set(i, s);
+    return { l, list: [...best].sort((a, b) => b[1] - a[1]).slice(0, 8) };
+  } finally { URL.revokeObjectURL(u); }
+}
+idb.get('scanLang').then(l => { if (SCAN_LANGS.includes(l)) scanLang = l; }).catch(() => {});
+idb.get('scanZh').then(l => { if (l === 'zh-tw') scanZh = l; }).catch(() => {});
+idb.get('scanSess').then(l => { if (Array.isArray(l) && !sess.length) sess = l; }).catch(() => {});
 
 // --- Fiche carte ---
 let chartRange = '3M';
@@ -3281,16 +3232,6 @@ function viewSettings() {
       ${S.installEvt ? '<button class="main" id="inst" style="width:100%">Installer PokéLoupe</button>' : ''}
       <p class="small" style="margin:${S.installEvt ? '10px' : '0'} 0 0"><b>iPhone</b> : dans Safari, bouton Partager → « Sur l'écran d'accueil ».<br><b>Android</b> : menu ⋮ de Chrome → « Installer l'application ».<br><b>PC</b> : icône d'installation dans la barre d'adresse de Chrome ou Edge.</p>`}
     </div>
-    <h2 class="h">${ic('spark')} Reconnaissance par image (IA)</h2>
-    <div class="panel">
-      <p class="small" style="margin-top:0">Colle ta clé Google Gemini gratuite pour reconnaître les cartes en photo (image + numéro) et faire le pré-grading. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Créer ma clé gratuite ↗</a></p>
-      <form class="row" id="gform">
-        <input class="grow" type="password" id="gkey" placeholder="Clé API Gemini (AIza…)" autocomplete="off" value="${esc(S.gkey)}" aria-label="Clé API Gemini">
-        <button class="main" type="submit">Enregistrer</button>
-      </form>
-      <p class="small" id="gst" style="margin:8px 0 0">${S.gkey ? 'Clé enregistrée' + (S.gmodel ? ' · modèle ' + esc(S.gmodel) : '') + '.' : 'Aucune clé : le scan lit seulement le numéro.'}</p>
-      <p class="small" style="margin:6px 0 0">La clé reste sur cet appareil. Avec l'offre gratuite, Google peut utiliser les photos envoyées pour améliorer ses modèles : n'envoie que des photos de cartes.</p>
-    </div>
     ${packSectionHtml()}
     <h2 class="h">${ic('coins')} Prix</h2>
     <div class="panel">
@@ -3320,15 +3261,6 @@ function viewSettings() {
   bindPackSection(async () => { const y = scrollY; viewSettings(); scrollTo(0, y); });
   Promise.all(['pkm.sprite', 'pkm.shiny', 'pkm.art'].map(v => hasSprites(v) ? ensureSprites(v, [25]) : null)).then(() => {
     for (const k of ['pkm.sprite', 'pkm.shiny', 'pkm.art']) { const el = view.querySelector(`.slotrow[data-k="${k}"] .sprev`); if (el) el.innerHTML = slotPreview(SLOT[k]); }
-  });
-  $('#gform').addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const k = $('#gkey').value.trim();
-    S.gkey = k; S.gmodel = null; S.gmodels = {}; aiNames = null; await idb.set('gkey', k); await idb.del('gmodel'); await idb.del('gmodels');
-    if (!k) { $('#gst').textContent = 'Clé supprimée.'; return; }
-    $('#gst').innerHTML = '<span class="spin"></span> Vérification de la clé…';
-    try { const m = await geminiModel(); $('#gst').textContent = `Clé valide ✓ · IA prête (modèle ${m})`; }
-    catch (e) { $('#gst').textContent = aiMsg(e); }
   });
   $('#lang').addEventListener('change', async e => { S.lang = e.target.value; S.sets = null; mem.clear(); setLang = null; pkLang = null; for (const k in setsIn) delete setsIn[k]; S.collVer++; await idb.set('lang', S.lang); toast(S.lang === 'fr' ? 'Cartes en français' : 'Cartes en anglais'); });
   $('#inst')?.addEventListener('click', async () => { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; viewSettings(); });
@@ -3397,9 +3329,7 @@ addEventListener('hashchange', route);
     S.totals = (await idb.get('totals')) || [];
     S.lastRefresh = (await idb.get('lastRefresh')) || 0;
     S.lang = (await idb.get('lang')) || 'fr';
-    S.gkey = (await idb.get('gkey')) || '';
-    S.gmodel = (await idb.get('gmodel')) || null;
-    S.gmodels = (await idb.get('gmodels')) || {};
+    for (const k of ['gkey', 'gmodel', 'gmodels']) idb.del(k).catch(() => {}); // ancienne clé Gemini : effacée du téléphone
     S.cond = (await idb.get('cond')) || { def: 'MT', pct: {} };
     // Une fois : valeur du marché gardée à part, valeur de chaque carte selon son état
     if (Object.values(S.coll).some(e => e.mkt === undefined)) applyCond();

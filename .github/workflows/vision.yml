@@ -1,9 +1,6 @@
 name: Entraînement de la reconnaissance
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['scripts/vision_train.py', '.github/workflows/vision.yml']
 permissions: { contents: write, actions: read }
 jobs:
   train:

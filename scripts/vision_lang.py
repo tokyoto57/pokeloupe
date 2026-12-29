@@ -4,7 +4,7 @@
 import asyncio, hashlib, io, json, math, os, random, re, sys, time
 import cv2, numpy as np
 from PIL import Image, ImageDraw, ImageFont
-L = ['fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id']; W, H = 288, 400; RW, RH = 320, 446
+L = ['fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id']; W, H = 352, 488; RW, RH = 400, 558
 D = '/tmp/lang'; OUT = sys.argv[1]; MINUTES = float(sys.argv[2]); PER = int(sys.argv[3]); os.makedirs(D, exist_ok=True); os.makedirs(OUT, exist_ok=True)
 UA = {'User-Agent': 'PokeLoupe-vision-robot (personal collection app; github.com/tokyoto57/pokeloupe)'}; T = 'https://api.tcgdex.net/v2'
 async def fetch():
@@ -51,6 +51,7 @@ import glob
 CJK = [p for p in glob.glob('/usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc') if re.search('Regular|Medium|Bold', p)]; TH = glob.glob('/usr/share/fonts/truetype/**/NotoSansThai*-Bold.ttf', recursive=True) + glob.glob('/usr/share/fonts/truetype/**/NotoSansThai*-Regular.ttf', recursive=True) + glob.glob('/usr/share/fonts/truetype/tlwg/*.ttf'); LA = [p for p in glob.glob('/usr/share/fonts/truetype/**/*.ttf', recursive=True) if re.search(r'DejaVuSans(-Bold)?\.ttf|LiberationSans(-Bold|Narrow.*)?|Lato-(Regular|Bold)\.ttf', p)] or CJK
 FI = {'ja': 0, 'ko': 1, 'zh-cn': 2, 'zh-tw': 3}; print('polices', len(CJK), len(TH), len(LA)); fc = {}
 def font(l, sz):
+    sz = round(sz * RW / 320)
     p = random.choice(CJK if l in FI else TH if l == 'th' and TH else LA); k = (p, FI.get(l, 0), sz)
     if k not in fc: fc[k] = ImageFont.truetype(p, sz, index=k[1])
     return fc[k]
@@ -64,15 +65,15 @@ def synth(l):  # efface les zones de texte d'une vraie carte et y écrit la lang
     short = [x for x in random.sample(t, min(60, len(t))) if len(x) < 22] or ['']; b = boxes[0]; d.text((b[0], b[1]), random.choice(short), font=font(l, random.randint(16, 21)), fill=ink(b[0]+40, b[1]+10))
     y = boxes[1][1] + 4; wide = l in ('ja', 'ko', 'zh-tw', 'zh-cn')
     while y < RH * .84:
-        if random.random() < .35: sz = random.randint(12, 16); d.text((int(RW*U(.2, .35)), y), random.choice(short), font=font(l, sz), fill=ink(120, y)); y += sz + 5; continue
+        if random.random() < .35: sz = random.randint(12, 16); d.text((int(RW*U(.2, .35)), y), random.choice(short), font=font(l, sz), fill=ink(120, y)); y += int(sz * RW / 320) + 5; continue
         sz = random.randint(8, 11); f = font(l, sz); s = random.choice(t); mx = RW * .87; line = ''; n = 0
         for tok in (list(s) if wide or l == 'th' else re.findall(r'\S+\s*', s)):
-            if d.textlength(line + tok, font=f) > mx: d.text((int(RW*.07), y), line, font=f, fill=ink(100, y)); y += sz + 3; line = ''; n += 1
+            if d.textlength(line + tok, font=f) > mx: d.text((int(RW*.07), y), line, font=f, fill=ink(100, y)); y += int(sz * RW / 320) + 3; line = ''; n += 1
             line += tok
             if n > 4 or y > RH * .84: break
-        d.text((int(RW*.07), y), line, font=f, fill=ink(100, min(y, RH-1))); y += sz + random.randint(4, 10)
+        d.text((int(RW*.07), y), line, font=f, fill=ink(100, min(y, RH-1))); y += int(sz * RW / 320) + random.randint(4, 10)
     y = int(RH * .88)
-    for _ in range(3): d.text((int(RW*U(.05, .4)), y), random.choice(t)[:40], font=font(l, random.randint(6, 8)), fill=ink(100, y)); y += 10
+    for _ in range(3): d.text((int(RW*U(.05, .4)), y), random.choice(t)[:40], font=font(l, random.randint(6, 8)), fill=ink(100, y)); y += 12
     return np.asarray(p)[..., ::-1].copy()
 exec(open('scripts/vision_train.py').read().split('def photo(im):')[1].join(['def photo(im):', '']).split('def bg(')[0].replace('U(.3, 1.8)', 'U(.2, .95)').replace('[3, 5, 7]', '[3]').replace("random.randint(30, 85)", "random.randint(55, 92)"))
 def view(im):
@@ -85,7 +86,7 @@ class DS(torch.utils.data.IterableDataset):
     def __iter__(self):
         s = torch.initial_seed() % 2**31; random.seed(s); np.random.seed(s)
         while True:
-            c = int(np.random.choice(len(L), p=P)); l = L[c]; real = TR[l] and random.random() > .22
+            c = int(np.random.choice(len(L), p=P)); l = L[c]; real = TR[l] and random.random() > (.5 if l == 'zh-tw' else .22)
             yield T_(view(cv2.imread(random.choice(TR[l])) if real else synth(l))), c
 class Net(nn.Module):
     def __init__(s):
@@ -103,4 +104,4 @@ if __name__ == '__main__':
             for kind in ('vraies', 'écrites'):
                 if kind == 'vraies' and not TE[l]: continue
                 o = torch.cat([net(torch.stack([T_(view(cv2.imread(random.choice(TE[l])) if kind == 'vraies' else synth(l))) for _ in range(50)])) for _ in range(4)]).argmax(1).numpy(); c = np.bincount(o, minlength=len(L)); print(f'BILAN langue {l} {kind} : {c[L.index(l)]/2:.1f} % ; confusions', {L[i]: int(n) for i, n in enumerate(c) if n and L[i] != l})
-    torch.onnx.export(net, torch.zeros(1, 3, H, W), OUT + '/lang.onnx', input_names=['x'], output_names=['y'], opset_version=17, dynamo=False)
+    torch.save(net.state_dict(), OUT + '/lang.pt'); torch.onnx.export(net, torch.zeros(1, 3, H, W), OUT + '/lang.onnx', input_names=['x'], output_names=['y'], opset_version=17, dynamo=False)
