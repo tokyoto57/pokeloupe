@@ -1,0 +1,19 @@
+name: Empreintes des cartes
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/vision_fetch.py', '.github/workflows/vision.yml']
+jobs:
+  vision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q aiohttp pillow
+      - run: python scripts/vision_fetch.py /tmp/ref
+      - run: tar -cf /tmp/ref.tar -C /tmp ref
+      - uses: actions/upload-artifact@v4
+        with: { name: ref, path: /tmp/ref.tar, retention-days: 1 }
