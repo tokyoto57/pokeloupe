@@ -1,0 +1,32 @@
+name: Empreintes des nouvelles cartes
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      run: { description: "Numéro de l'entraînement à publier (vide : seulement les nouvelles cartes)", default: '' }
+permissions: { contents: write, actions: read }
+concurrency: { group: vision, cancel-in-progress: false }
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: { RUN: '${{ inputs.run }}', GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q aiohttp pillow opencv-python-headless onnxruntime numpy
+      - run: |
+          mkdir -p data/vision
+          if [ -n "$RUN" ]; then
+            gh run download "$RUN" -n model-loc -D /tmp/l && gh run download "$RUN" -n model-emb -D /tmp/e
+            cp /tmp/l/loc.onnx /tmp/e/emb.onnx data/vision/ && rm -f data/vision/cards.json data/vision/emb.bin
+          fi
+          [ -f data/vision/emb.onnx ] || { echo "Pas encore de modèle"; exit 0; }
+          python -c "import json,os;json.dump([c[0] for c in json.load(open('data/vision/cards.json'))['cards']] if os.path.exists('data/vision/cards.json') else [],open('/tmp/known.json','w'))"
+          python scripts/vision_fetch.py /tmp/ref /tmp/known.json
+          python scripts/vision_index.py /tmp/ref
+          git config user.name pokeloupe-robot && git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add data/vision && git diff --cached --quiet && exit 0
+          git commit -q -m "Empreintes des cartes du $(date -u +%F)" && git pull -q --rebase && git push -q
