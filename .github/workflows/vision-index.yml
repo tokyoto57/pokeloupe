@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       lang: { description: "Numéro de l'entraînement de la langue à publier", default: '' }
+      emb: { description: "Nom de l'artefact du réseau principal", default: 'model-emb' }
+      loc: { description: "Numéro de l'entraînement du réseau des coins (vide : garder l'actuel)", default: '' }
       run: { description: "Numéro de l'entraînement à publier (vide : seulement les nouvelles cartes)", default: '' }
 permissions: { contents: write, actions: read }
 concurrency: { group: vision, cancel-in-progress: false }
@@ -21,8 +23,9 @@ jobs:
       - run: |
           mkdir -p data/vision
           if [ -n "$RUN" ]; then
-            gh run download "$RUN" -n model-loc -D /tmp/l && gh run download "$RUN" -n model-emb -D /tmp/e
-            cp /tmp/l/loc.onnx /tmp/e/emb.onnx data/vision/ && rm -f data/vision/cards.json data/vision/emb.bin
+            gh run download "$RUN" -n "${{ inputs.emb }}" -D /tmp/e && cp /tmp/e/emb.onnx data/vision/
+            if [ -n "${{ inputs.loc }}" ]; then gh run download "${{ inputs.loc }}" -n model-loc -D /tmp/l && cp /tmp/l/loc.onnx data/vision/; fi
+            rm -f data/vision/cards.json data/vision/emb.bin
           fi
           if [ -n "$LRUN" ]; then gh run download "$LRUN" -n model-lang -D /tmp/g && cp /tmp/g/lang.onnx data/vision/; fi
           [ -f data/vision/emb.onnx ] || { echo "Pas encore de modèle"; exit 0; }

@@ -1,0 +1,19 @@
+name: Entraînement du lecteur de numéro
+on:
+  workflow_dispatch:
+  push:
+    branches: [v316]
+    paths: ['.github/workflows/vision-num.yml']
+jobs:
+  num:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y fonts-dejavu fonts-liberation fonts-lato fonts-crosextra-carlito fonts-open-sans fonts-roboto > /dev/null
+      - run: pip install -q torch --index-url https://download.pytorch.org/whl/cpu && pip install -q opencv-python-headless onnx numpy aiohttp pillow
+      - run: python scripts/vision_num.py /tmp/out 170 12000
+      - uses: actions/upload-artifact@v4
+        with: { name: model-num, path: /tmp/out, retention-days: 14 }

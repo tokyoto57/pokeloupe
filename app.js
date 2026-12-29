@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.15.1';
+const APP_VERSION = '3.16.0';
 const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1205,7 +1205,7 @@ function vision(onLoad) {
         if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
       };
       visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
-      visW.postMessage({ t: 'init', v: m.v, files: m.files, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
     });
   })().catch(e => { visP = null; visW?.terminate(); throw e; });
 }
@@ -1218,11 +1218,10 @@ const scanLangHtml = () => `<div class="seg seg-s langseg lvlangs" role="group" 
 const NET_LANGS = ['fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
 function readLang(rs) {
   if (scanLang !== 'auto') return { l: scanLang, p: 1 };
-  // À alphabet égal, le réseau confond encore les langues européennes : le français (langue de l'appli) passe d'abord, puis l'anglais ;
-  // les autres demandent une preuve plus nette. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
-  const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -1.2, it: -1.2, es: -1.2, pt: -1.2, th: -.8, id: -1, ko: -.3 };
+  // Léger avantage au français (langue de l'appli) en cas de doute. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
+  const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -.3, it: -.3, es: -.3, pt: -.3, th: -.8, id: -.8, ko: -.3 };
   const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'), zi = NET_LANGS.indexOf(scanZh);
-  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? 1 : prior[l] || 0));
+  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
   const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
   return { l: NET_LANGS[i], p: 1 / z };
 }
@@ -1352,7 +1351,8 @@ async function openLive() {
   el.addEventListener('change', e => {
     if (e.target.dataset?.ll != null && cur) { const o = cur, l = e.target.value, c = o.r ? candsOf(o.r, l) : []; if (!c.length) return; if (l.startsWith('zh-')) { scanZh = l; idb.set('scanZh', l).catch(() => {}); } take(o); return push(c[0][0], c.slice(0, 5).map(([i]) => [i]), l, o.r); }
     const i = e.target.dataset?.rv; if (i != null) { setVar(sess[+i], e.target.value); list(); } });
-  let votes = [], locked = null, gone = 0;
+  let votes = [], locked = null, gone = 0, zk = 0;
+  const ZK = [1, 1.25, .8];
   bindScanLangs(el, () => { votes = []; locked = null; });
   head();
   priceDb().then(() => { for (const x of sess) x.v ??= x.cn ? null : pxDb?.p?.[x.k]?.[0] ?? null; if (!dead) head(); });
@@ -1377,7 +1377,8 @@ async function openLive() {
     if (paused || !vid.videoWidth || document.hidden || !q$('#lvSheet').hidden) { await sleep(150); continue; }
     // Zone analysée : un peu plus large que le cadre affiché, au format 5:7
     const f = q$('.lvframe').getBoundingClientRect(), vw = vid.videoWidth, vh = vid.videoHeight, bw = el.clientWidth, bh = el.clientHeight, sc = Math.max(bw / vw, bh / vh);
-    const w = f.width / .8, h = w * 1.4, x = f.left + f.width / 2 - w / 2, y = f.top + f.height / 2 - h / 2;
+    // Carte pas assez nette dans la dernière image : la suivante est prise d'un peu plus loin, puis de plus près
+    const w = f.width / .74 * ZK[zk], h = w * 1.4, x = f.left + f.width / 2 - w / 2, y = f.top + f.height / 2 - h / 2;
     cv.width = 720; cv.height = 1008; cx.fillStyle = '#777'; cx.fillRect(0, 0, 720, 1008);
     const ox = (bw - vw * sc) / 2, oy = (bh - vh * sc) / 2;
     cx.setTransform(720 / w, 0, 0, 1008 / h, 0, 0); cx.drawImage(vid, ox - x, oy - y, vw * sc, vh * sc); cx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1397,6 +1398,7 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
     quadCv.width = bw; quadCv.height = bh;
     const good = isGood(r.f) || isGood(r.j);
+    if (r.p < .5) zk = 0; else if (top1 < .68) zk = (zk + 1) % 3;
     if (r.p >= .5) { qx.strokeStyle = good ? '#35d07f' : 'rgba(255,255,255,.75)'; qx.lineWidth = 3; qx.lineJoin = 'round'; qx.beginPath(); for (let k = 0; k < 4; k++) qx.lineTo(x + r.q[k * 2] * w / 720, y + r.q[k * 2 + 1] * h / 1008); qx.closePath(); qx.stroke(); }
     if (forced) {
       const { l: L, p: lp } = readLang([r]), c = candsOf(r, L);
@@ -1405,10 +1407,11 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
       const sure = isGood(c); st(sure ? 'Reconnue' : 'Pas sûr : vérifie, ou touche la bonne'); if (!sure) q$('[data-la="alt"]')?.click(); await sleep(400); continue;
     }
     if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
-    const q0 = votes.length && votes[votes.length - 1]?.q;
-    if (q0 && r.q.some((v, k) => Math.abs(v - q0[k]) > 110)) votes = [];
-    gone = 0; votes.push(good ? r : null); if (votes.length > 6) votes.shift();
-    if (!good) { if (votes.length >= 6 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
+    const q0 = votes.length && votes.filter(Boolean).pop()?.qs;
+    const qs = r.q.map((v, k) => k % 2 ? y + v * h / 1008 : x + v * w / 720); r.qs = qs;
+    if (q0 && qs.some((v, k) => Math.abs(v - q0[k]) > f.width * .35)) votes = [];
+    gone = 0; votes.push(good ? r : null); if (votes.length > 8) votes.shift();
+    if (!good) { if (votes.length >= 8 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
     // Même carte que la dernière reconnue : on attend la suivante
     if (locked && [r.f[0], r.j[0]].some(x => x && locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
     // Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 3 fois
