@@ -13,8 +13,8 @@ async function bytes(u, tick) {
 async function init(m) {
   let got = 0; const tick = n => { got += n; postMessage({ t: 'load', p: Math.min(.99, got / m.size) }); }, v = '?v=' + m.v;
   const [a, b, e, g] = await Promise.all(['loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx'].filter(f => m.files.includes(f)).map(f => bytes('data/vision/' + f + v, tick)));
-  importScripts(ORT + 'ort.wasm.min.js');
-  ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1;
+  importScripts('lib/ort.wasm.min.js'); // onnxruntime-web 1.31.1 (Microsoft, licence MIT)
+  ort.env.wasm.wasmPaths = { mjs: new URL('lib/ort-wasm-simd-threaded.mjs', self.location.href).href, wasm: ORT + 'ort-wasm-simd-threaded.wasm' }; ort.env.wasm.numThreads = 1;
   const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
   loc = await ort.InferenceSession.create(a, o); emb = await ort.InferenceSession.create(b, o);
   if (g) lng = await ort.InferenceSession.create(g, o);

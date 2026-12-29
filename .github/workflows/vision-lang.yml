@@ -7,13 +7,13 @@ on:
 jobs:
   lang:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: sudo apt-get update -qq && sudo apt-get install -qq -y fonts-noto-cjk fonts-noto-core fonts-dejavu fonts-liberation fonts-lato fonts-thai-tlwg > /dev/null
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q timm opencv-python-headless onnx numpy aiohttp pillow opencc-python-reimplemented
-      - run: python scripts/vision_lang.py /tmp/out 100 2200
+      - run: python scripts/vision_lang.py /tmp/out 270 3000
       - uses: actions/upload-artifact@v4
         with: { name: model-lang, path: /tmp/out, retention-days: 14 }

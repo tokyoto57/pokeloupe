@@ -490,8 +490,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .lvtop{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 10px);display:flex;justify-content:space-between;align-items:flex-start}
 .live .lvbox{display:grid;text-align:left;padding:8px 14px;line-height:1.2}.lvbox span,.lvbox small{font-size:12px;opacity:.85;font-weight:500}.lvbox b{font:800 22px Archivo,system-ui,sans-serif}
 .live .lvx{width:44px;height:44px;border-radius:50%;padding:0;font-size:18px}
-.lvst{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 88px);transform:translateX(-50%);background:rgba(20,22,40,.82);border-radius:99px;padding:7px 14px;font-size:14px;max-width:88vw;width:max-content;text-align:center}
-.lvst:has(+ .lvcard:empty){}
+.lvst{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 106px);transform:translateX(-50%);background:rgba(20,22,40,.82);border-radius:99px;padding:7px 14px;font-size:14px;max-width:88vw;width:max-content;text-align:center}
 .lvcard{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 122px);background:rgba(14,16,30,.92);border-radius:18px;padding:12px}
 .lvp{position:absolute;right:12px;top:-24px;background:#1f9d5b;color:#fff;font:800 28px/1 Archivo,system-ui,sans-serif;padding:10px 16px;border-radius:14px}.lvp.no{background:#5f6480;font-size:18px}
 .lvi{display:flex;gap:12px;align-items:center;padding-right:0}.lvi img,.lvph{width:54px;height:75px;border-radius:6px;object-fit:cover;background:#2a2f4d;flex:none}.lvi>div{display:grid;gap:2px;min-width:0;flex:1;padding-top:14px}.lvi b{font-size:17px}.lvi span{font-size:13px;opacity:.85}.lvi em{font-style:normal;font-weight:800;align-self:flex-end}
@@ -505,3 +504,4 @@ td.num,th.num{text-align:right;white-space:nowrap}
 .lvrows{overflow-y:auto;display:grid;gap:10px}.lvrow{display:flex;gap:10px;align-items:center}.lvrow img{width:44px;border-radius:5px}.lvrow>div:nth-child(2){flex:1;min-width:0;display:grid;gap:3px}.lvrow span{font-size:13px;opacity:.9}.lvrow select{width:auto;min-height:36px}.lvq2{text-align:right}.lvq2 button{min-width:40px;margin:4px 6px 0}
 .live .lvv select{width:auto;min-height:40px;background:#2a2f4d;color:#fff;border:0;border-radius:12px;padding:0 10px;font-weight:700}
 .live .lvlangs{overflow-x:auto}
+.live .lvv select.warn{background:#ffd54a;color:#14162a}

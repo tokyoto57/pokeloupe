@@ -1018,7 +1018,7 @@ async function scanFile(file) {
     ocrStatus('<span class="spin"></span> Reconnaissance de la carte…');
     const vr = await visPhoto(file, p => ocrStatus(`<span class="spin"></span> Première fois : je charge les cartes connues… ${Math.round(p * 100)} %`)).catch(() => null);
     const l = vr?.list; if (l?.length) L = vr.l;
-    if (l?.length && l[0][1] >= VT.ok) {
+    if (isGood(l)) {
       const top = l.filter(x => x[1] > l[0][1] - .12), name = i => { const [k, n] = visMeta.cards[i]; return k[0] === 'j' ? frNameOf({ name: n }, 'ja') : n; };
       ocrStatus(`Reconnue : <b>${esc(name(l[0][0]))}</b> (${langLbl(L).toLowerCase()})`);
       lastScan = { ai: { name: name(l[0][0]), name_fr: name(l[0][0]) }, lang: L, file, ref: { id: visMeta.cards[l[0][0]][0].slice(2), db: visMeta.cards[l[0][0]][0][0] === 'j' ? 'ja' : '' } };
@@ -1185,7 +1185,9 @@ const num1 = v => num(String(v || '').trim().replace(',', '.'));
 // ---------- Scan en direct ----------
 // Scan en direct, à la chaîne. Tout se passe sur l'appareil (vision-worker.js) ; les prix viennent de la base
 // quotidienne de toutes les cartes (branche « prix », gardée hors ligne), puis sont affinés avec la fiche de la carte.
-const VT = { ok: .62, amb: .035 }; // score minimal, écart sous lequel deux cartes sont « à départager »
+const VT = { ok: .55, sure: .64, amb: .035 }; // score minimal, score sûr, écart sous lequel deux cartes sont « à départager »
+// Entre les deux scores, la première carte doit se détacher nettement (mesuré sur de vraies photos : juste ≥ 0,58, fausse ≤ 0,56)
+const isGood = l => !!l?.[0] && (l[0][1] >= VT.sure || (l[0][1] >= VT.ok && l[0][1] - (l[1]?.[1] ?? 0) >= .045));
 let visP = null, visMeta = null, visW = null, visN = 0;
 const visWait = new Map();
 function vision(onLoad) {
@@ -1208,13 +1210,17 @@ function vision(onLoad) {
 const visLook = img => new Promise((ok, ko) => { const n = ++visN; visWait.set(n, [ok, ko]); visW.postMessage({ t: 'look', n, px: img.data, W: img.width, H: img.height }, [img.data.buffer]); });
 // Langue des cartes scannées : la même illustration existe en français et en japonais, seul le texte change
 const SCAN_LANGS = ['auto', 'fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
-let scanLang = 'auto';
+let scanLang = 'auto', scanZh = 'zh-cn';
 const scanLangHtml = () => `<div class="seg seg-s langseg lvlangs" role="group" aria-label="Langue des cartes à scanner">${SCAN_LANGS.map(l => `<button type="button" data-sl="${l}" aria-pressed="${l === scanLang}" title="${l === 'auto' ? 'Langue lue sur la carte' : esc(langLbl(l))}">${l === 'auto' ? 'Auto' : langTag(l)}</button>`).join('')}</div>`;
 // Langue lue sur la carte par le petit réseau (scores cumulés sur plusieurs images)
 const NET_LANGS = ['fr', 'en', 'de', 'it', 'es', 'pt', 'ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
 function readLang(rs) {
   if (scanLang !== 'auto') return { l: scanLang, p: 1 };
-  const sum = NET_LANGS.map((l, i) => rs.reduce((a, r) => a + (r.lang ? Math.log(r.lang[i] + .02) : 0), 0) + (l === baseLang() ? .3 : 0));
+  // À alphabet égal, le réseau confond encore les langues européennes : le français (langue de l'appli) passe d'abord, puis l'anglais ;
+  // les autres demandent une preuve plus nette. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
+  const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -1.2, it: -1.2, es: -1.2, pt: -1.2, th: -.8, id: -1, ko: -.3 };
+  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'), zi = NET_LANGS.indexOf(scanZh);
+  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? 1 : prior[l] || 0));
   const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
   return { l: NET_LANGS[i], p: 1 / z };
 }
@@ -1249,7 +1255,7 @@ function makeItem(i, lang, alts) {
 async function fillItem(it) {
   let card;
   if (it.cn) {
-    const mp = await manPx(), hit = Object.entries(mp).find(([, x]) => it.lang === 'zh-cn' && x.r === it.id && !it.db), r = hit ? hit[0].split('-') : null;
+    const mp = await manPx(), hit = Object.entries(mp).find(([, x]) => it.lang === 'zh-cn' && x.r?.includes(it.id)), r = hit ? hit[0].split('-') : null;
     it.pid = hit ? 'perso-' + hit[0] : `perso-${it.lang.replace('-', '')}.${(it.db || 'f') + it.id.replace(/[^\w.]/g, '')}-1`;
     it.p = { name: it.name.replace(/-ex$/i, '-ex'), lang: it.lang, code: r ? r[0].toUpperCase() : '', num: r?.[1] || '', off: null, dex: resolveDex(it.name)?.n || null, photo: '', ref: { id: it.id, db: it.db } };
     card = await persoCard(it.p, it.pid);
@@ -1258,7 +1264,7 @@ async function fillItem(it) {
   const vs = cardVars(card), known = vs.filter(x => x[2]);
   if (!it.vars) it.variant = (known[0] || vs[0])[0];
   it.vars = known.map(x => [x[0], x[1]]); it.card = card;
-  it.img = imgOf(card); it.setName = card.set?.name || it.set; it.off = card.set?.cardCount?.official || null; it.rar = card.rarity || ''; if (!it.db && !it.cn) it.name = card.name;
+  it.img = imgOf(card); it.setName = it.cn ? (it.p.code || 'Édition non répertoriée') : card.set?.name || it.set; if (it.p?.num) it.num = it.p.num;  it.off = card.set?.cardCount?.official || null; it.rar = card.rarity || ''; if (!it.db && !it.cn) it.name = card.name;
   it.v = priceFor(card, it.variant, it.lang).value ?? (it.cn ? null : it.v);
   return it;
 }
@@ -1303,7 +1309,7 @@ async function openLive() {
     b.hidden = false;
     const vs = (it.vars || []).length > 1 ? `<div class="lvv">${it.vars.map(([v, l]) => `<button type="button" data-lv="${v}" aria-pressed="${v === it.variant}">${esc(l)}</button>`).join('')}</div>` : '';
     b.innerHTML = `<div class="lvp${it.v == null ? ' no' : ''}">${it.v == null ? 'Pas de prix' : eur(it.v)}</div><div class="lvi">${it.img ? `<img src="${esc(it.img)}" alt="">` : '<span class="lvph"></span>'}<div><b>${esc(it.name)}</b><span>${esc(it.setName || it.set)} · ${esc(it.num)}${it.off ? '/' + it.off : ''}</span><span>${esc(it.rar || '')}</span></div><em>×${it.qty}</em></div>${vs}
-      <div class="lvv"><select data-ll aria-label="Langue de la carte">${NET_LANGS.map(l => `<option value="${l}"${l === it.lang ? ' selected' : ''}>${esc(langLbl(l))}</option>`).join('')}</select>${it.alts.length ? '<button type="button" data-la="alt">Autre édition ?</button>' : ''}<button type="button" data-la="undo">Annuler</button><button type="button" data-la="more">Fiche</button></div>`;
+      <div class="lvv"><select data-ll aria-label="Langue de la carte"${it.unsure ? ' class="warn"' : ''}>${NET_LANGS.map(l => `<option value="${l}"${l === it.lang ? ' selected' : ''}>${esc(langLbl(l))}${it.unsure && l === it.lang ? ' ?' : ''}</option>`).join('')}</select>${it.alts.length ? '<button type="button" data-la="alt">Autre édition ?</button>' : ''}<button type="button" data-la="undo">Annuler</button><button type="button" data-la="more">Fiche</button></div>`;
   };
   const list = () => {
     const b = q$('#lvSheet'); if (!sess.length) { b.hidden = true; return; }
@@ -1311,8 +1317,8 @@ async function openLive() {
     b.innerHTML = `<div class="lvlh"><b>${t.n} carte${t.n > 1 ? 's' : ''} · ${eur(t.v)}</b><button type="button" data-la="back">Continuer à scanner</button></div><div class="lvrows">${sess.map((it, i) => `<div class="lvrow">${it.img ? `<img src="${esc(it.img)}" alt="">` : '<span class="lvph"></span>'}<div><b>${esc(it.name)}</b><span>${esc(it.setName || it.set)} · ${esc(it.num)} · ${langTag(it.lang)}</span>${(it.vars || []).length > 1 ? `<select data-rv="${i}" aria-label="Version">${it.vars.map(([v, l]) => `<option value="${v}"${v === it.variant ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : ''}</div><div class="lvq2"><b>${eur(it.v)}</b><span><button type="button" data-rm="${i}" aria-label="Un de moins">−</button>${it.qty}<button type="button" data-rp="${i}" aria-label="Un de plus">+</button></span></div></div>`).join('')}</div><button type="button" class="main big" data-la="add">Tout ajouter au classeur</button><button type="button" class="sm" data-la="clear">Vider la liste sans ajouter</button>`;
   };
   const setVar = (it, v) => { it.variant = v; if (it.card) it.v = priceFor(it.card, v, it.lang).value ?? it.v; else it.v = pxDb?.p?.[it.k]?.[v === 'reverse' ? 1 : 0] ?? it.v; saveSess(); head(); };
-  const push = (i, alts, L, r) => {
-    const it = Object.assign(makeItem(i, L, alts), { r }), old = sess.find(x => itemKey(x) === itemKey(it));
+  const push = (i, alts, L, r, lp = 1) => {
+    const it = Object.assign(makeItem(i, L, alts), { r, unsure: lp < .6 }), old = sess.find(x => itemKey(x) === itemKey(it));
     if (old) { old.qty++; old.alts = it.alts; old.r = r; sess = [old, ...sess.filter(x => x !== old)]; cur = old; } else { sess.unshift(it); cur = it; }
     const c = cur; showCur(); head(); saveSess(); navigator.vibrate?.(35); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 260);
     if (!c.card) getSets().then(l => { if (!c.setName) { c.setName = l.find(s => s.id === c.set)?.name; if (cur === c) showCur(); } }).catch(() => {});
@@ -1341,7 +1347,7 @@ async function openLive() {
     else if (t.id === 'lvTorch') { const on = t.getAttribute('aria-pressed') !== 'true'; stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => t.setAttribute('aria-pressed', on)).catch(() => {}); }
   });
   el.addEventListener('change', e => {
-    if (e.target.dataset?.ll != null && cur) { const o = cur, l = e.target.value, c = o.r ? candsOf(o.r, l) : []; if (!c.length) return; take(o); return push(c[0][0], c.slice(0, 5).map(([i]) => [i]), l, o.r); }
+    if (e.target.dataset?.ll != null && cur) { const o = cur, l = e.target.value, c = o.r ? candsOf(o.r, l) : []; if (!c.length) return; if (l.startsWith('zh-')) { scanZh = l; idb.set('scanZh', l).catch(() => {}); } take(o); return push(c[0][0], c.slice(0, 5).map(([i]) => [i]), l, o.r); }
     const i = e.target.dataset?.rv; if (i != null) { setVar(sess[+i], e.target.value); list(); } });
   let votes = [], locked = null, gone = 0;
   bindScanLangs(el, () => { votes = []; locked = null; });
@@ -1377,7 +1383,7 @@ async function openLive() {
 const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
     quadCv.width = bw; quadCv.height = bh;
-    const good = top1 >= VT.ok;
+    const good = isGood(r.f) || isGood(r.j);
     if (r.p >= .5) { qx.strokeStyle = good ? '#35d07f' : 'rgba(255,255,255,.75)'; qx.lineWidth = 3; qx.lineJoin = 'round'; qx.beginPath(); for (let k = 0; k < 4; k++) qx.lineTo(x + r.q[k * 2] * w / 720, y + r.q[k * 2 + 1] * h / 1008); qx.closePath(); qx.stroke(); }
     if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
     gone = 0; votes.push(good ? r : null); if (votes.length > 6) votes.shift();
@@ -1385,12 +1391,12 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     // Même carte que la dernière reconnue : on attend la suivante
     if (locked && [r.f[0], r.j[0]].some(x => x && locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
     // Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 3 fois
-    const vs = votes.filter(Boolean), { l: L } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
+    const vs = votes.filter(Boolean), { l: L, p: lp } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
     for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
     const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0], lead = ls.filter(v => v.size && Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length;
-    if (lead >= 3 && rk[0][1] / n >= VT.ok - .05) {
+    if (lead >= 3 && rk[0][1] / n >= VT.ok - .04) {
       const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
-      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }); st('Reconnue');
+      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp); st('Reconnue');
     } else st('Je lis la carte…');
     await sleep(10);
   }
@@ -1405,7 +1411,7 @@ async function visPhoto(file, onLoad) {
     const W = im.naturalWidth, H = im.naturalHeight, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 720; c.height = 1008;
     const fit = Math.max(W, H / 1.4), all = []; let hit = null;
     const at = async (cx0, cy0, w) => { const h = w * 1.4; g.fillStyle = '#777'; g.fillRect(0, 0, 720, 1008); g.drawImage(im, (w / 2 - cx0) * 720 / w, (h / 2 - cy0) * 1008 / h, W * 720 / w, H * 1008 / h); const r = await visLook(g.getImageData(0, 0, 720, 1008)); all.push(r); const s = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0); if (s > (hit?.s ?? 0)) hit = { r, s, q: r.q, cx0, cy0, w }; };
-    for (const k of [1, .75, 1.2, .55]) { await at(W / 2, H / 2, Math.min(fit, W * 1.25) * k); if (hit?.s > .8) break; }
+    for (const k of [1, .75, 1.2, .55]) { await at(W / 2, H / 2, Math.min(fit, W * 1.25) * k); if (hit?.s > .7) break; }
     // Recentrage sur la carte trouvée
     if (hit) { const { q, cx0, cy0, w } = hit, px = [0, 2, 4, 6].reduce((a, k) => a + q[k], 0) / 4, py = [1, 3, 5, 7].reduce((a, k) => a + q[k], 0) / 4; await at(cx0 + (px / 720 - .5) * w, cy0 + (py / 1008 - .5) * w * 1.4, Math.max(60, Math.hypot(q[2] - q[0], q[3] - q[1]) / 720 * w / .75)); }
     if (!hit) return { l: baseLang(), list: [] };
@@ -1414,6 +1420,7 @@ async function visPhoto(file, onLoad) {
   } finally { URL.revokeObjectURL(u); }
 }
 idb.get('scanLang').then(l => { if (SCAN_LANGS.includes(l)) scanLang = l; }).catch(() => {});
+idb.get('scanZh').then(l => { if (l === 'zh-tw') scanZh = l; }).catch(() => {});
 idb.get('scanSess').then(l => { if (Array.isArray(l) && !sess.length) sess = l; }).catch(() => {});
 
 // --- Fiche carte ---
