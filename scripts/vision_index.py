@@ -15,9 +15,19 @@ for i in range(0, len(new), 256):
         if im is None or im.std() < 6: continue  # image vide
         b.append(cv2.resize(im, (EW, EH), interpolation=cv2.INTER_AREA)[..., ::-1].transpose(2, 0, 1).astype(np.float32) / 127.5 - 1); ks.append(k)
     if b: E.append(np.clip(np.round(s.run(None, {'x': np.stack(b)})[0] * SC), -127, 127).astype(np.int8)); keep += ks
-F = [f for f in ('loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx') if f == 'emb.bin' or os.path.exists(f'{V}/{f}')]
+F = [f for f in ('loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx', 'num.onnx') if f == 'emb.bin' or os.path.exists(f'{V}/{f}')]
 if not keep and old.get('files') == F: print('Aucune nouvelle carte'); sys.exit()
 E = np.concatenate(E); E.tofile(V + '/emb.bin'); cards = old['cards'] + [[k, meta[k][1] or k] for k in keep]; assert len(E) == len(cards)
 h = hashlib.sha1(b''.join(open(f'{V}/{f}', 'rb').read() for f in F)).hexdigest()[:10]
-json.dump({'v': h, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+import urllib.request
+def sets(l):
+    r = urllib.request.Request(f'https://api.tcgdex.net/v2/{l}/sets', headers={'User-Agent': 'PokeLoupe-vision-robot (personal collection app; github.com/tokyoto57/pokeloupe)'})
+    return {x['id']: (x.get('cardCount') or {}).get('official') for x in json.load(urllib.request.urlopen(r, timeout=60))}
+# Total imprimé par extension (« /189 ») : sert à comparer le numéro lu à celui de chaque carte possible
+OFF = {'f': {**sets('en'), **sets('fr')}, 'j': sets('ja')}
+for f in json.load(open('history/asia/index.json'))['files']:
+    o = json.load(open(f'history/asia/{f}.json')).get('o')
+    if o and not OFF['j'].get(f): OFF['j'][f] = o
+OFF = {b: {k: v for k, v in d.items() if v} for b, d in OFF.items()}
+json.dump({'v': h, 'off': OFF, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('OK', len(keep), 'nouvelles cartes,', len(cards), 'au total')

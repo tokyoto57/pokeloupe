@@ -7,6 +7,7 @@ on:
       lang: { description: "Numéro de l'entraînement de la langue à publier", default: '' }
       emb: { description: "Nom de l'artefact du réseau principal", default: 'model-emb' }
       loc: { description: "Numéro de l'entraînement du réseau des coins (vide : garder l'actuel)", default: '' }
+      num: { description: "Numéro de l'entraînement du lecteur de numéro", default: '' }
       run: { description: "Numéro de l'entraînement à publier (vide : seulement les nouvelles cartes)", default: '' }
 permissions: { contents: write, actions: read }
 concurrency: { group: vision, cancel-in-progress: false }
@@ -28,6 +29,7 @@ jobs:
             rm -f data/vision/cards.json data/vision/emb.bin
           fi
           if [ -n "$LRUN" ]; then gh run download "$LRUN" -n model-lang -D /tmp/g && cp /tmp/g/lang.onnx data/vision/; fi
+          if [ -n "${{ inputs.num }}" ]; then gh run download "${{ inputs.num }}" -n model-num -D /tmp/n && cp /tmp/n/num.onnx data/vision/; fi
           [ -f data/vision/emb.onnx ] || { echo "Pas encore de modèle"; exit 0; }
           python -c "import json,os;json.dump([c[0] for c in json.load(open('data/vision/cards.json'))['cards']] if os.path.exists('data/vision/cards.json') else [],open('/tmp/known.json','w'))"
           python scripts/vision_fetch.py /tmp/ref /tmp/known.json

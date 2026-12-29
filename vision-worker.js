@@ -4,7 +4,7 @@
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const LW = 160, LH = 224, D = 128;
 let EW = 128, EH = 176, GW = 288, GH = 400; // tailles d'entrée, données par cards.json
-let loc, emb, lng, E, base, N, qs;
+let loc, emb, lng, num, keys, off, E, base, N, qs;
 async function bytes(u, tick) {
   const r = await fetch(u); if (!r.ok) throw new Error(u);
   const rd = r.body.getReader(), parts = []; let n = 0;
@@ -14,12 +14,14 @@ async function bytes(u, tick) {
 async function init(m) {
   if (m.dim) { [EW, EH] = m.dim.emb; if (m.dim.lang) [GW, GH] = m.dim.lang; }
   let got = 0; const tick = n => { got += n; postMessage({ t: 'load', p: Math.min(.99, got / m.size) }); }, v = '?v=' + m.v;
-  const [a, b, e, g] = await Promise.all(['loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx'].filter(f => m.files.includes(f)).map(f => bytes('data/vision/' + f + v, tick)));
+  const [a, b, e, g, nb] = await Promise.all(['loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx', 'num.onnx'].filter(f => m.files.includes(f)).map(f => bytes('data/vision/' + f + v, tick)));
   importScripts('lib/ort.wasm.min.js'); // onnxruntime-web 1.31.1 (Microsoft, licence MIT)
   ort.env.wasm.wasmPaths = { mjs: new URL('lib/ort-wasm-simd-threaded.mjs', self.location.href).href, wasm: ORT + 'ort-wasm-simd-threaded.wasm' }; ort.env.wasm.numThreads = 1;
   const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
   loc = await ort.InferenceSession.create(a, o); emb = await ort.InferenceSession.create(b, o);
   if (g) lng = await ort.InferenceSession.create(g, o);
+  if (nb) num = await ort.InferenceSession.create(nb, o);
+  keys = m.keys; off = m.off || { f: {}, j: {} };
   E = new Int8Array(e.buffer); N = E.length / D; base = Uint8Array.from(m.base); qs = m.scale;
   postMessage({ t: 'ready' });
 }
@@ -44,9 +46,54 @@ function warp(px, W, H, q, w, h, ss) {
   }
   return o;
 }
+// --- Numéro imprimé (« 182/189 ») : départage les cartes à l'illustration identique ---
+const CH = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/-', NW = 320, NH = 96, NT = 160, NC = 39, CAP = .16;
+const sideOf = (b, sid) => b === 'j' ? (/^(S|SV|M|MC|SM|CS|SC|AC|SN)/.test(sid) ? 0 : 1) : (/^(sv|swsh|sm|me|30th|cel25|det)/.test(sid) ? 0 : 1);
+// Textes possibles pour une carte ; null : numéro inconnu ou réimprimé tel quel (Collections Classiques) → ne compte pas
+function printed(key) {
+  const b = key[0], id = key.slice(2), i = id.lastIndexOf('-'), sid = id.slice(0, i), lid = id.slice(i + 1).toUpperCase();
+  if (/^(30th-c|cel25cc|cel25c)$/.test(sid)) return null;
+  const g = lid.match(/^(TG|GG)\d+$/); if (g) return [`${lid}/${g[1] === 'TG' ? 'TG30' : 'GG70'}`];
+  if (!/^\d+$/.test(lid)) return /^[A-Z]{2,}\d+$/.test(lid) && /p$/.test(sid) ? [lid] : null;
+  const o = off[b][sid]; if (!o || /(^|\W|[a-z])p$|-P$|^mc|^tk|^2\d{3}|^fut|^pop/i.test(sid)) return ['~' + lid]; // promo : numéro sans total
+  const n = String(parseInt(lid, 10)), z = n.padStart(3, '0'), oz = String(o).padStart(3, '0');
+  return [...new Set([`${lid}/${o}`, `${lid}/${oz}`, `${n}/${o}`, `${z}/${oz}`])];
+}
+function ctc(P, t) { // log-probabilité du texte t
+  const L = [0]; for (const c of t) { L.push(CH.indexOf(c) + 1, 0); }
+  const S = L.length; let a = new Float64Array(S).fill(-1e9); a[0] = P[0]; a[1] = P[L[1]];
+  const add = (x, y) => { const m = Math.max(x, y); return m < -1e8 ? -1e9 : m + Math.log1p(Math.exp(Math.min(x, y) - m)); };
+  for (let k = 1; k < NT; k++) { const n = new Float64Array(S); for (let s = 0; s < S; s++) { let v = a[s]; if (s) v = add(v, a[s - 1]); if (s > 1 && L[s] && L[s] !== L[s - 2]) v = add(v, a[s - 2]); n[s] = v + P[k * NC + L[s]]; } a = n; }
+  return add(a[S - 1], a[S - 2]);
+}
+async function readNum(px, W, H, q, side) {
+  const [a, b, c, d, e, f, g, k] = homo(q), at = (u, v) => { const z = 1 / (g * u + k * v + 1); return [(a * u + b * v + c) * z, (d * u + e * v + f) * z]; };
+  const x0 = side ? .55 : 0, x1 = side ? 1 : .45, r = warp(px, W, H, [...at(x0, .89), ...at(x1, .89), ...at(x1, .99), ...at(x0, .99)], NW, NH, 1), n = NW * NH, o = new Float32Array(n);
+  let m = 0, v = 0; for (let i = 0; i < n; i++) { o[i] = ((r[i] * .299 + r[n + i] * .587 + r[2 * n + i] * .114) + 1) * 127.5; m += o[i]; } m /= n;
+  for (let i = 0; i < n; i++) v += (o[i] - m) ** 2; v = Math.sqrt(v / n) + 12; for (let i = 0; i < n; i++) o[i] = (o[i] - m) / v;
+  const P = (await num.run({ x: new ort.Tensor('float32', o, [1, 1, NH, NW]) })).y.data; let t = '', p = 0, lp = 0;
+  for (let i = 0; i < NT; i++) { let bi = 0; for (let j = 1; j < NC; j++) if (P[i * NC + j] > P[i * NC + bi]) bi = j; lp += P[i * NC + bi]; if (bi && bi !== p) t += CH[bi - 1]; p = bi; }
+  return { P, t, lp };
+}
+// Corrige les scores visuels avec le numéro lu : pénalité d'autant plus forte que le numéro de la carte est peu crédible
+async function withNumber(px, W, H, q, t) {
+  const all = [...t.f.map(x => ['f', x]), ...t.j.map(x => ['j', x])], close = l => l.length > 1 && l[0][1] - l[1][1] < .12;
+  if (!num || t.s < .5 || !(close(t.f) || close(t.j) || t.s < .68)) return null;
+  const lim = t.s - .16, use = all.filter(([, x]) => x[1] > lim).map(([b, x]) => { const k = keys[x[0]]; return { x, side: sideOf(b, k.slice(2, k.lastIndexOf('-'))), txt: printed(k) }; });
+  const R = [null, null]; for (const s of [0, 1]) if (use.some(u => u.side === s)) R[s] = await readNum(px, W, H, q, s);
+  // Lecture fiable : du texte « 12/34 » (ou un numéro de promo), sans hésitation
+  const ok = R.map(r => r && /^([A-Z]{0,4}\d{1,3}\/[A-Z]{0,2}\d{2,3}|[A-Z]{2,4}\d{2,3})$/.test(r.t) && r.lp > -2.5);
+  if (!ok[0] && !ok[1]) return R[0]?.t || R[1]?.t || '';
+  for (const u of use) {
+    if (!ok[u.side] || !u.txt) continue; const r = R[u.side];
+    const d = u.txt[0][0] === '~' ? 12 : Math.min(12, Math.max(0, r.lp - Math.max(...u.txt.map(s => ctc(r.P, s)))));
+    u.x[1] -= Math.min(CAP, d * .02);
+  }
+  t.f.sort((a, b) => b[1] - a[1]); t.j.sort((a, b) => b[1] - a[1]); return (ok[0] ? R[0].t : '') || R[1].t;
+}
 const run = async (s, d, w, h) => (await s.run({ x: new ort.Tensor('float32', d, [1, 3, h, w]) })).y.data;
 // Meilleures cartes de chaque base : européenne (1), japonaise (2)
-function search(z, k = 6) {
+function search(z, k = 30) {
   const tops = [null, [], []];
   for (let i = 0, o = 0; i < N; i++, o += D) {
     let s = 0; for (let j = 0; j < D; j += 4) s += E[o + j] * z[j] + E[o + j + 1] * z[j + 1] + E[o + j + 2] * z[j + 2] + E[o + j + 3] * z[j + 3];
@@ -64,9 +111,10 @@ async function look(px, W, H) {
   if (t.s < .56) { // carte à l'envers ? seulement si c'est nettement mieux dans l'autre sens
     const q2 = [q[4], q[5], q[6], q[7], q[0], q[1], q[2], q[3]], t2 = search(await run(emb, warp(px, W, H, q2, EW, EH, ss), EW, EH)); if (t2.s > t.s + .1) { t = t2; q = q2; }
   }
+  const no = await withNumber(px, W, H, q, t);
   let lang = null;
   if (lng && t.s > .5) { const o = await run(lng, warp(px, W, H, q, GW, GH, Math.max(1, Math.round(w / GW))), GW, GH), m = Math.max(...o), e = Array.from(o, v => Math.exp(v - m)), z = e.reduce((a, b) => a + b, 0); lang = e.map(v => v / z); }
-  return { p, q, f: t.f, j: t.j, lang };
+  return { p, q, f: t.f.slice(0, 6), j: t.j.slice(0, 6), lang, no };
 }
 onmessage = async ({ data: m }) => {
   try {

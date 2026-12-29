@@ -1205,7 +1205,7 @@ function vision(onLoad) {
         if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
       };
       visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
-      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, off: m.off, keys: m.cards.map(c => c[0]), size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
     });
   })().catch(e => { visP = null; visW?.terminate(); throw e; });
 }
@@ -1395,7 +1395,7 @@ let r, forced = snap; snap = false;
     } catch { st('Erreur de lecture'); await sleep(500); continue; }
     if (dead) break; if (paused) continue;
 const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
-    el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
+    el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, 'n°' + r.no, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
     quadCv.width = bw; quadCv.height = bh;
     const good = isGood(r.f) || isGood(r.j);
     if (r.p < .5) zk = 0; else if (top1 < .68) zk = (zk + 1) % 3;
