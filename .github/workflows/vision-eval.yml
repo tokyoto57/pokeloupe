@@ -1,9 +1,6 @@
 name: Test de la chaîne de reconnaissance
 on:
   workflow_dispatch:
-  push:
-    branches: [v317]
-    paths: ['scripts/vision_eval.py', 'data/vision/cards.json']
 jobs:
   eval:
     runs-on: ubuntu-latest

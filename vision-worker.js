@@ -111,9 +111,12 @@ async function look(px, W, H) {
   if (t.s < .56) { // carte à l'envers ? seulement si c'est nettement mieux dans l'autre sens
     const q2 = [q[4], q[5], q[6], q[7], q[0], q[1], q[2], q[3]], t2 = search(await run(emb, warp(px, W, H, q2, EW, EH, ss), EW, EH)); if (t2.s > t.s + .1) { t = t2; q = q2; }
   }
-  const no = await withNumber(px, W, H, q, t);
   let lang = null;
   if (lng && t.s > .5) { const o = await run(lng, warp(px, W, H, q, GW, GH, Math.max(1, Math.round(w / GW))), GW, GH), m = Math.max(...o), e = Array.from(o, v => Math.exp(v - m)), z = e.reduce((a, b) => a + b, 0); lang = e.map(v => v / z); }
+  // Chinois : numérotation propre à la Chine continentale → le numéro est lu pour l'afficher, pas pour choisir la carte
+  let no = null;
+  if (num && lang && lang[8] + lang[9] > .5) { const r = await readNum(px, W, H, q, 0); no = r.lp > -2.5 && /^\d{3}\/\d{3}$/.test(r.t) ? r.t : null; }
+  else no = await withNumber(px, W, H, q, t);
   return { p, q, f: t.f.slice(0, 6), j: t.j.slice(0, 6), lang, no };
 }
 onmessage = async ({ data: m }) => {

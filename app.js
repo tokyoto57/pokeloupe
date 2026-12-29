@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.16.0';
+const APP_VERSION = '3.17.0';
 const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
@@ -1258,7 +1258,8 @@ async function fillItem(it) {
   if (it.cn) {
     const mp = await manPx(), hit = Object.entries(mp).find(([, x]) => it.lang === 'zh-cn' && x.r?.includes(it.id)), r = hit ? hit[0].split('-') : null;
     it.pid = hit ? 'perso-' + hit[0] : `perso-${it.lang.replace('-', '')}.${(it.db || 'f') + it.id.replace(/[^\w.]/g, '')}-1`;
-    it.p = { name: it.name.replace(/-ex$/i, '-ex'), lang: it.lang, code: r ? r[0].toUpperCase() : '', num: r?.[1] || '', off: null, dex: resolveDex(it.name)?.n || null, photo: '', ref: { id: it.id, db: it.db } };
+    const nr = !r && it.lang === 'zh-cn' && String(it.no || '').match(/^(\d{3})\/(\d{3})$/); // numéro lu sur la carte
+    it.p = { name: it.name.replace(/-ex$/i, '-ex'), lang: it.lang, code: r ? r[0].toUpperCase() : '', num: r?.[1] || nr?.[1] || '', off: nr ? +nr[2] : null, dex: resolveDex(it.name)?.n || null, photo: '', ref: { id: it.id, db: it.db } };
     card = await persoCard(it.p, it.pid);
   } else card = await (it.db ? getCardIn(it.id, isAsia(it.lang) ? it.lang : 'ja') : getCard(it.id));
   if (!card) return null;
@@ -1266,7 +1267,7 @@ async function fillItem(it) {
   if (!it.vars) it.variant = (known[0] || vs[0])[0];
   it.vars = known.map(x => [x[0], x[1]]); it.card = card;
   it.img = imgOf(card); it.setName = it.cn ? (it.p.code || 'Édition non répertoriée') : card.set?.name || it.set; if (it.p?.num) it.num = it.p.num;  it.off = card.set?.cardCount?.official || null; it.rar = card.rarity || ''; if (!it.db && !it.cn) it.name = card.name;
-  it.v = priceFor(card, it.variant, it.lang).value ?? (it.cn ? null : it.v);
+  if (it.p?.off) it.off = it.p.off; it.v = priceFor(card, it.variant, it.lang).value ?? (it.cn ? null : it.v);
   return it;
 }
 
@@ -1319,7 +1320,7 @@ async function openLive() {
   };
   const setVar = (it, v) => { it.variant = v; if (it.card) it.v = priceFor(it.card, v, it.lang).value ?? it.v; else it.v = pxDb?.p?.[it.k]?.[v === 'reverse' ? 1 : 0] ?? it.v; saveSess(); head(); };
   const push = (i, alts, L, r, lp = 1) => {
-    const it = Object.assign(makeItem(i, L, alts), { r, unsure: lp < .6 }), old = sess.find(x => itemKey(x) === itemKey(it));
+    const it = Object.assign(makeItem(i, L, alts), { r, no: r?.no, unsure: lp < .6 }), old = sess.find(x => itemKey(x) === itemKey(it));
     if (old) { old.qty++; old.alts = it.alts; old.r = r; sess = [old, ...sess.filter(x => x !== old)]; cur = old; } else { sess.unshift(it); cur = it; }
     const c = cur; showCur(); head(); saveSess(); navigator.vibrate?.(35); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 260);
     if (!c.card) getSets().then(l => { if (!c.setName) { c.setName = l.find(s => s.id === c.set)?.name; if (cur === c) showCur(); } }).catch(() => {});
@@ -1403,7 +1404,7 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     if (forced) {
       const { l: L, p: lp } = readLang([r]), c = candsOf(r, L);
       if (!c.length) { st('Aucune carte dans le cadre'); await sleep(700); continue; }
-      locked = new Set([c[0][0], r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(c[0][0], c.slice(0, 5).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp);
+      locked = new Set([c[0][0], r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(c[0][0], c.slice(0, 5).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4), no: r.no }, lp);
       const sure = isGood(c); st(sure ? 'Reconnue' : 'Pas sûr : vérifie, ou touche la bonne'); if (!sure) q$('[data-la="alt"]')?.click(); await sleep(400); continue;
     }
     if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
@@ -1424,7 +1425,7 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = [...ls[n - 1]].sort((a, b) => b[1] - a[1])[0];
     if (lead >= need && isGood(avg) && last[1] - (ls[n - 1].get(best) ?? 0) < VT.amb) {
       const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
-      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp); st('Reconnue');
+      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4), no: r.no }, lp); st('Reconnue');
     } else st('Je lis la carte…');
     await sleep(10);
   }
