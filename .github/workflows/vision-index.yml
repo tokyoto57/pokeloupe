@@ -4,6 +4,7 @@ on:
     - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
+      lang: { description: "Numéro de l'entraînement de la langue à publier", default: '' }
       run: { description: "Numéro de l'entraînement à publier (vide : seulement les nouvelles cartes)", default: '' }
 permissions: { contents: write, actions: read }
 concurrency: { group: vision, cancel-in-progress: false }
@@ -11,7 +12,7 @@ jobs:
   index:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env: { RUN: '${{ inputs.run }}', GH_TOKEN: '${{ github.token }}' }
+    env: { RUN: '${{ inputs.run }}', LRUN: '${{ inputs.lang }}', GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,6 +24,7 @@ jobs:
             gh run download "$RUN" -n model-loc -D /tmp/l && gh run download "$RUN" -n model-emb -D /tmp/e
             cp /tmp/l/loc.onnx /tmp/e/emb.onnx data/vision/ && rm -f data/vision/cards.json data/vision/emb.bin
           fi
+          if [ -n "$LRUN" ]; then gh run download "$LRUN" -n model-lang -D /tmp/g && cp /tmp/g/lang.onnx data/vision/; fi
           [ -f data/vision/emb.onnx ] || { echo "Pas encore de modèle"; exit 0; }
           python -c "import json,os;json.dump([c[0] for c in json.load(open('data/vision/cards.json'))['cards']] if os.path.exists('data/vision/cards.json') else [],open('/tmp/known.json','w'))"
           python scripts/vision_fetch.py /tmp/ref /tmp/known.json
