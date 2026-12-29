@@ -1205,7 +1205,7 @@ function vision(onLoad) {
         if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
       };
       visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
-      visW.postMessage({ t: 'init', v: m.v, files: m.files, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
     });
   })().catch(e => { visP = null; visW?.terminate(); throw e; });
 }

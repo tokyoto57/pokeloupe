@@ -2,7 +2,8 @@
 // calcule son empreinte et la compare à celles de toutes les cartes connues.
 /* global importScripts, ort */
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-const LW = 160, LH = 224, EW = 128, EH = 176, GW = 288, GH = 400, D = 128;
+const LW = 160, LH = 224, D = 128;
+let EW = 128, EH = 176, GW = 288, GH = 400; // tailles d'entrée, données par cards.json
 let loc, emb, lng, E, base, N, qs;
 async function bytes(u, tick) {
   const r = await fetch(u); if (!r.ok) throw new Error(u);
@@ -11,6 +12,7 @@ async function bytes(u, tick) {
   const o = new Uint8Array(n); let p = 0; for (const x of parts) { o.set(x, p); p += x.length; } return o;
 }
 async function init(m) {
+  if (m.dim) { [EW, EH] = m.dim.emb; if (m.dim.lang) [GW, GH] = m.dim.lang; }
   let got = 0; const tick = n => { got += n; postMessage({ t: 'load', p: Math.min(.99, got / m.size) }); }, v = '?v=' + m.v;
   const [a, b, e, g] = await Promise.all(['loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx'].filter(f => m.files.includes(f)).map(f => bytes('data/vision/' + f + v, tick)));
   importScripts('lib/ort.wasm.min.js'); // onnxruntime-web 1.31.1 (Microsoft, licence MIT)

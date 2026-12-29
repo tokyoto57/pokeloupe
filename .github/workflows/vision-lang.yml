@@ -1,9 +1,6 @@
 name: Entraînement de la langue
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['scripts/vision_lang.py', '.github/workflows/vision-lang.yml']
 jobs:
   lang:
     runs-on: ubuntu-latest
