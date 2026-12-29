@@ -1,0 +1,28 @@
+name: Base de prix quotidienne
+on:
+  schedule:
+    - cron: '47 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['scripts/pricesdb.mjs', '.github/workflows/prixdb.yml']
+permissions: { contents: write }
+concurrency: { group: prixdb, cancel-in-progress: false }
+jobs:
+  prix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: |
+          mkdir -p /tmp/prix
+          if git fetch -q --depth 1 origin prix; then git show FETCH_HEAD:map.json > /tmp/prix/map.json || rm -f /tmp/prix/map.json; fi
+          node scripts/pricesdb.mjs /tmp/prix
+      - name: Publier (branche « prix », un seul commit)
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          cd /tmp/prix && git init -q -b prix && git add map.json prices.json
+          git -c user.name=pokeloupe-robot -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "Prix du $(date -u +%F)"
+          git push -q -f "https://x-access-token:$TOKEN@github.com/${{ github.repository }}.git" prix
