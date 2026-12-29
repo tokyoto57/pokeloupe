@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.15.1';
 const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
@@ -959,6 +959,8 @@ function viewScan() {
 `;
   featured().then(u => { const f = $('#scanFan'); if (f && u.length) f.outerHTML = fanHtml(u); });
   $('#liveGo').addEventListener('click', openLive);
+  // Réseaux déjà sur le téléphone : préparés dès l'ouverture de l'onglet, le scan démarre sans attente
+  idb.get('visReady').then(v => { if (v) { vision().catch(() => {}); priceDb(); } }).catch(() => {});
   bindScanLangs(view);
   $('#shot').addEventListener('change', e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; });
   const drop = $('#drop');
@@ -1296,11 +1298,11 @@ async function openLive() {
     <div class="lvtop"><button type="button" class="lvbox" id="lvOpen"><span>Total du scan</span><b id="lvTot">0,00 €</b><small id="lvN">0 carte</small></button><button type="button" class="lvx" id="lvClose" aria-label="Fermer">✕</button></div>
     <div class="lvst" id="lvSt" role="status">Démarrage…</div>
     <div class="lvcard" id="lvCard" hidden></div>
-    <div class="lvbot">${scanLangHtml()}<div class="lvbtns"><button type="button" id="lvPause">Pause</button><button type="button" id="lvTorch" hidden>Lampe</button><button type="button" class="main" id="lvList">Voir et ajouter</button></div></div>
+    <div class="lvbot">${scanLangHtml()}<button type="button" class="lvshot" id="lvShot" aria-label="Scanner cette carte maintenant"></button><div class="lvbtns"><button type="button" id="lvPause">Pause</button><button type="button" id="lvTorch" hidden>Lampe</button><button type="button" class="main" id="lvList">Voir et ajouter</button></div></div>
     <div class="lvlist" id="lvSheet" hidden></div>`;
   document.body.append(el); document.body.style.overflow = 'hidden';
   const q$ = s => el.querySelector(s), vid = q$('video'), st = t => { q$('#lvSt').innerHTML = t; }, cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-  let stream = null, dead = false, paused = false, cur = null, wake = null;
+  let stream = null, dead = false, paused = false, snap = false, cur = null, wake = null;
   const close = () => { dead = true; stream?.getTracks().forEach(t => t.stop()); wake?.release?.().catch(() => {}); removeEventListener('hashchange', close); el.remove(); document.body.style.overflow = ''; if (location.hash.slice(1) === 'scan') viewScan(); };
   addEventListener('hashchange', close);
   const head = () => { const t = sessTot(); q$('#lvTot').textContent = eur(t.v); q$('#lvN').textContent = `${t.n} carte${t.n > 1 ? 's' : ''}`; q$('#lvList').textContent = t.n ? `Voir et ajouter (${t.n})` : 'Voir et ajouter'; q$('#lvList').disabled = !t.n; };
@@ -1343,6 +1345,7 @@ async function openLive() {
     else if (d.rp != null) { sess[+d.rp].qty++; saveSess(); head(); list(); }
     else if (t.id === 'lvClose') close();
     else if (t.id === 'lvList' || t.id === 'lvOpen') list();
+    else if (t.id === 'lvShot') { snap = true; if (paused) q$('#lvPause').click(); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 160); }
     else if (t.id === 'lvPause') { paused = !paused; t.textContent = paused ? 'Reprendre' : 'Pause'; if (paused) { vid.pause(); st('En pause'); } else vid.play().catch(() => {}); }
     else if (t.id === 'lvTorch') { const on = t.getAttribute('aria-pressed') !== 'true'; stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => t.setAttribute('aria-pressed', on)).catch(() => {}); }
   });
@@ -1364,7 +1367,7 @@ async function openLive() {
     vid.srcObject = stream; await vid.play().catch(() => {});
     if (stream.getVideoTracks()[0].getCapabilities?.().torch) q$('#lvTorch').hidden = false;
     navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
-    await load;
+    await load; idb.set('visReady', 1).catch(() => {});
   } catch (e) {
     if (dead) return;
     st(/NotAllowed|Permission/.test(e.name + e.message) ? 'Caméra refusée. Autorise-la pour ce site dans Réglages iPhone → Safari → Appareil photo, puis rouvre le scan.' : e.message === 'nocam' || /NotFound/.test(e.name) ? 'Pas de caméra utilisable ici.' : 'Chargement impossible (connexion ?). Ferme et réessaie.'); return;
@@ -1378,14 +1381,32 @@ async function openLive() {
     cv.width = 720; cv.height = 1008; cx.fillStyle = '#777'; cx.fillRect(0, 0, 720, 1008);
     const ox = (bw - vw * sc) / 2, oy = (bh - vh * sc) / 2;
     cx.setTransform(720 / w, 0, 0, 1008 / h, 0, 0); cx.drawImage(vid, ox - x, oy - y, vw * sc, vh * sc); cx.setTransform(1, 0, 0, 1, 0, 0);
-    let r; try { r = await visLook(cx.getImageData(0, 0, 720, 1008)); } catch { st('Erreur de lecture'); await sleep(500); continue; }
+let r, forced = snap; snap = false;
+    try {
+      r = await visLook(cx.getImageData(0, 0, 720, 1008));
+      // Bouton : même image, aussi vue de plus près et de plus loin ; on répond tout de suite, même en cas de doute
+      if (forced) for (const k of [.78, 1.28]) {
+        if (Math.max(r.f?.[0]?.[1] ?? 0, r.j?.[0]?.[1] ?? 0) >= .72) break;
+        const w2 = w * k, h2 = h * k; cx.setTransform(720 / w2, 0, 0, 1008 / h2, 0, 0); cx.fillStyle = '#777'; cx.fillRect(0, 0, w2, h2); cx.drawImage(vid, ox - x - (w - w2) / 2, oy - y - (h - h2) / 2, vw * sc, vh * sc); cx.setTransform(1, 0, 0, 1, 0, 0);
+        const r2 = await visLook(cx.getImageData(0, 0, 720, 1008)), a = x => Math.max(x.f?.[0]?.[1] ?? 0, x.j?.[0]?.[1] ?? 0);
+        if (a(r2) > a(r)) { r2.q = r2.q.map((v, n) => n % 2 ? (v - 504) * k + 504 : (v - 360) * k + 360); r = r2; }
+      }
+    } catch { st('Erreur de lecture'); await sleep(500); continue; }
     if (dead) break; if (paused) continue;
 const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
     quadCv.width = bw; quadCv.height = bh;
     const good = isGood(r.f) || isGood(r.j);
     if (r.p >= .5) { qx.strokeStyle = good ? '#35d07f' : 'rgba(255,255,255,.75)'; qx.lineWidth = 3; qx.lineJoin = 'round'; qx.beginPath(); for (let k = 0; k < 4; k++) qx.lineTo(x + r.q[k * 2] * w / 720, y + r.q[k * 2 + 1] * h / 1008); qx.closePath(); qx.stroke(); }
+    if (forced) {
+      const { l: L, p: lp } = readLang([r]), c = candsOf(r, L);
+      if (!c.length) { st('Aucune carte dans le cadre'); await sleep(700); continue; }
+      locked = new Set([c[0][0], r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(c[0][0], c.slice(0, 5).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp);
+      const sure = isGood(c); st(sure ? 'Reconnue' : 'Pas sûr : vérifie, ou touche la bonne'); if (!sure) q$('[data-la="alt"]')?.click(); await sleep(400); continue;
+    }
     if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
+    const q0 = votes.length && votes[votes.length - 1]?.q;
+    if (q0 && r.q.some((v, k) => Math.abs(v - q0[k]) > 110)) votes = [];
     gone = 0; votes.push(good ? r : null); if (votes.length > 6) votes.shift();
     if (!good) { if (votes.length >= 6 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
     // Même carte que la dernière reconnue : on attend la suivante
@@ -1394,7 +1415,11 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     const vs = votes.filter(Boolean), { l: L, p: lp } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
     for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
     const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0], lead = ls.filter(v => v.size && Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length;
-    if (lead >= 3 && rk[0][1] / n >= VT.ok - .04) {
+    // Deux images suffisent quand le score est élevé et que rien d'autre ne lui ressemble ; sinon trois
+    const need = rk[0][1] / n >= .68 && (rk[0][1] - (rk[1]?.[1] ?? 0)) / n >= .08 ? 2 : 3;
+    // Sûr seulement si la moyenne des images l'est aussi, et si la dernière image est du même avis
+    const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = [...ls[n - 1]].sort((a, b) => b[1] - a[1])[0];
+    if (lead >= need && isGood(avg) && last[1] - (ls[n - 1].get(best) ?? 0) < VT.amb) {
       const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
       locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4) }, lp); st('Reconnue');
     } else st('Je lis la carte…');
