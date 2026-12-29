@@ -5,10 +5,11 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { n: [0, 1, 2, 3] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q opencv-python-headless onnxruntime numpy aiohttp pillow
       - run: curl -sL http://images.cocodataset.org/zips/val2017.zip -o /tmp/bg.zip && unzip -q /tmp/bg.zip -d /tmp
-      - run: python scripts/vision_eval.py 2500
+      - run: python scripts/vision_eval.py 2500 ${{ matrix.n }}

@@ -1,12 +1,14 @@
 # Test de la chaîne complète (coins → illustration → numéro → décision) sur des cartes jamais vues à l'entraînement.
 # 5 images abîmées par carte, posée sur un fond quelconque, comme devant la caméra. Mêmes règles que vision-worker.js et app.js.
-import asyncio, glob, io, json, math, os, random, re, sys
+import asyncio, glob, hashlib, io, json, math, os, random, re, sys
 import cv2, numpy as np, onnxruntime as ort
 from PIL import Image
 V = 'data/vision/'; J = json.load(open(V + 'cards.json')); C = [c[0] for c in J['cards']]; NAME = [str(c[1]) for c in J['cards']]; OFF = J['off']; E = np.fromfile(V + 'emb.bin', np.int8).reshape(-1, 128) / J['scale']; E = E.astype(np.float32); BASE = np.array([c[0] for c in C])
 o = ort.SessionOptions(); o.intra_op_num_threads = 4; S = {m: ort.InferenceSession(V + m + '.onnx', o) for m in ('loc', 'emb', 'num')}; EW, EH = J['dim']['emb']
 MAX = int(sys.argv[1]); BG = glob.glob('/tmp/val2017/*.jpg'); D = '/tmp/hi'; os.makedirs(D, exist_ok=True)
-K = sorted(C); hold = [K[i] for i in np.random.RandomState(7).choice(len(K), 2500, replace=False)]; hold = hold[:MAX]
+K = sorted(C); HE = {K[i] for i in np.random.RandomState(7).choice(len(K), 2500, replace=False)}  # jamais vues par le modèle d'illustration
+# Cartes jamais vues par le lecteur de numéro (même découpage que vision_num.py) ; part n sur 4
+hold = [k for k in K if int(hashlib.md5(k[2:].encode()).hexdigest(), 16) % 14 == 0][int(sys.argv[2])::4][:MAX]
 async def fetch():
     import aiohttp
     sem = asyncio.Semaphore(12)
@@ -81,11 +83,12 @@ for n, k in enumerate(hold):
     i = C.index(k)
     for z, lab in ((0, 'sans numéro'), (1, 'avec numéro')):
         d = decide([v[z] for v in fr]); o1 = [v[z][0][0] if v[z] else -1 for v in fr]; e = 'rien' if d is None else 'exact' if d == i else 'autre édition' if NAME[d] == NAME[i] else 'autre carte'
-        r = res.setdefault((k[0], lab), {}); r[e] = r.get(e, 0) + 1; r['img'] = r.get('img', 0) + 5; r['img1'] = r.get('img1', 0) + o1.count(i)
+        r = res.setdefault((k[0] + ('*' if k in HE else ''), lab), {}); r[e] = r.get(e, 0) + 1; r['img'] = r.get('img', 0) + 5; r['img1'] = r.get('img1', 0) + o1.count(i)
         if z and e not in ('exact', 'rien'): bad.append((k, NAME[i], C[d], NAME[d]))
     if n % 400 == 399: print(n + 1, res, flush=True)
 for (b, lab), r in sorted(res.items()):
+    print('COMPTE', json.dumps([b, lab, r], ensure_ascii=False))
     n = sum(v for e, v in r.items() if not e.startswith('img')); a = n - r.get('rien', 0)
-    print(f"BILAN chaîne {'fr/en' if b == 'f' else 'japonaises'} {lab} : {n} cartes ; réponse {a/n:.3f} ; parmi les réponses : exact {r.get('exact', 0)/a:.4f}, autre édition {r.get('autre édition', 0)/a:.4f}, autre carte {r.get('autre carte', 0)/a:.4f} ; une seule image exacte {r['img1']/r['img']:.3f}")
+    print(f"BILAN chaîne {b} {lab} : {n} cartes ; réponse {a/n:.3f} ; parmi les réponses : exact {r.get('exact', 0)/a:.4f}, autre édition {r.get('autre édition', 0)/a:.4f}, autre carte {r.get('autre carte', 0)/a:.4f} ; une seule image exacte {r['img1']/r['img']:.3f}")
 print('BILAN erreurs', len(bad), bad[:45])
 
