@@ -1,9 +1,6 @@
 name: Test de bout en bout (12 langues)
 on:
   workflow_dispatch:
-  push:
-    branches: [v318]
-    paths: ['.github/workflows/vision-e2e.yml', 'data/vision/lang.onnx']
 jobs:
   e2e:
     runs-on: ubuntu-latest

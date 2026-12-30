@@ -1,9 +1,6 @@
 name: Entraînement de la langue
 on:
   workflow_dispatch:
-  push:
-    branches: [v318]
-    paths: ['scripts/vision_lang.py']
 permissions: { contents: read, actions: read }
 jobs:
   lang:
