@@ -17,3 +17,4 @@ jobs:
       - run: curl -sL http://images.cocodataset.org/zips/val2017.zip -o /tmp/bg.zip && unzip -q /tmp/bg.zip -d /tmp
       - run: ORT=/tmp/nm/node_modules/onnxruntime-node python scripts/vision_e2e.py 240 ${{ matrix.l }}
 # relance
+# relance 2

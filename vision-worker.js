@@ -78,12 +78,19 @@ async function readNum(px, W, H, q, side) {
   return { P, t, lp };
 }
 // Corrige les scores visuels avec le numéro lu : pénalité d'autant plus forte que le numéro de la carte est peu crédible
-async function withNumber(px, W, H, q, t, local) {
+// Cartes japonaises et chinoises par numéro imprimé (« 43/187 ») : rattrape celles dont l'image de référence est mauvaise
+let numIdx = null;
+function byNumber(b, n) {
+  if (!numIdx) { numIdx = new Map(); for (let i = 0; i < N; i++) if (base[i] > 1) { const m = printed(keys[i])?.[0].match(/^(\d+)\/(\d+)$/); if (m) { const k = `${base[i]}:${+m[1]}/${+m[2]}`; numIdx.has(k) ? numIdx.get(k).push(i) : numIdx.set(k, [i]); } } }
+  const l = (numIdx.get(`${b}:${n}`) || []).map(i => [i, sc[i] / qs]).sort((x, y) => y[1] - x[1]);
+  return l[0]?.[1] >= .35 && (l.length < 2 || l[0][1] - l[1][1] > .08) ? l[0] : null;
+}
+async function withNumber(px, W, H, q, t, local, asia) {
   if (!num || t.s < .5) return null;
   const cl = [t.f, t.j, t.c].map(l => l.length > 1 && (l[0][1] - l[1][1] < .12 || l[0][1] < .68)); // le numéro ne corrige que s'il y a un doute
   const all = [...t.f.map(x => ['f', x, t.s]), ...t.j.map(x => ['j', x, t.s]), ...t.c.map(x => ['c', x, t.c[0][1]])];
   const use = all.filter(([, x, s]) => x[1] > s - .16).map(([b, x]) => { const k = keys[x[0]]; return { x, b: 'fjc'.indexOf(b), side: sideOf(b, k.slice(2, k.lastIndexOf('-'))), txt: printed(k) }; });
-  const R = [null, null]; for (const s of [0, 1]) if (use.some(u => u.side === s)) R[s] = await readNum(px, W, H, q, s);
+  const R = [null, null]; for (const s of [0, 1]) if (use.some(u => u.side === s) || (asia && !s)) R[s] = await readNum(px, W, H, q, s);
   // Lecture fiable : du texte « 12/34 » (ou un numéro de promo), sans hésitation
   const ok = R.map(r => r && /^([A-Z]{0,4}\d{1,4}\/[A-Z]{0,2}\d{2,3}|\d{3}\/[A-Z]{1,2}-P|[A-Z]{2,4}\d{2,3})$/.test(r.t) && r.lp > -2.5);
   if (!ok[0] && !ok[1]) return R[0]?.t || R[1]?.t || '';
@@ -92,6 +99,11 @@ async function withNumber(px, W, H, q, t, local) {
     if (!ok[u.side] || !u.txt) continue; const r = R[u.side];
     u.d = u.txt[0][0] === '~' ? 12 : Math.min(12, Math.max(0, r.lp - Math.max(...u.txt.map(s => ctc(r.P, s)))));
     if (u.d < 5) hit = true; if (r.t.includes('/')) nd[u.b] = Math.min(nd[u.b], u.d); // numéro connu en Europe, au Japon, en Chine ?
+  }
+  const full = asia && !hit && ok[0] && R[0].lp > -1.2 && R[0].t.match(/^(\d{1,3})\/(\d{2,3})$/);
+  if (full) for (const [b, l, k] of [[2, t.j, 1], [3, t.c, 2]]) {
+    const r = byNumber(b, `${+full[1]}/${+full[2]}`); if (!r) continue;
+    const p = l.findIndex(x => x[0] === r[0]); if (p >= 0) l.splice(p, 1); l.unshift([r[0], Math.max(r[1], t.s - .02)]); nd[k] = 0; hit = true;
   }
   // Coréen, thaï… : si aucune carte connue ne porte ce numéro, c'est une édition propre au pays → le visuel décide, l'appli cherche l'édition par le numéro
   if (hit || !local) for (const u of use) if (u.d && cl[u.b]) u.x[1] -= Math.min(CAP, u.d * .02);
@@ -125,7 +137,7 @@ async function look(px, W, H) {
   let lang = null;
   if (lng && t.s > .5) { const o = await run(lng, warp(px, W, H, q, GW, GH, Math.max(1, Math.round(w / GW))), GW, GH), m = Math.max(...o), e = Array.from(o, v => Math.exp(v - m)), z = e.reduce((a, b) => a + b, 0); lang = e.map(v => v / z); }
   // Ressemblance avant correction par le numéro : la mise en page aide à reconnaître une carte de Chine continentale
-  const raw = [t.f[0]?.[1] ?? 0, t.j[0]?.[1] ?? 0, t.own], no = await withNumber(px, W, H, q, t, lang && lang[7] + lang[8] + lang[10] + lang[11] > .5);
+  const raw = [t.f[0]?.[1] ?? 0, t.j[0]?.[1] ?? 0, t.own], no = await withNumber(px, W, H, q, t, lang && lang[7] + lang[8] + lang[10] + lang[11] > .5, lang && lang.slice(6).reduce((a, b) => a + b, 0) > .5);
   return { p, q, f: t.f.slice(0, 6), j: t.j.slice(0, 6), c: t.c.slice(0, 6), raw, lang, no, nd: t.nd };
 }
 onmessage = async ({ data: m }) => {
