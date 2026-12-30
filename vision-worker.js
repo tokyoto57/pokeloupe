@@ -101,7 +101,7 @@ async function withNumber(px, W, H, q, t, local, asia) {
     u.d = u.txt[0][0] === '~' ? 12 : Math.min(12, Math.max(0, r.lp - Math.max(...u.txt.map(s => ctc(r.P, s)))));
     if (u.d < 5) hit = true; if (r.t.includes('/')) nd[u.b] = Math.min(nd[u.b], u.d); // numéro connu en Europe, au Japon, en Chine ?
   }
-  const full = asia && !hit && ok[0] && R[0].lp > -1.2 && R[0].t.match(/^(\d{1,3})\/(\d{2,3})$/);
+  const full = asia && !hit && ok[0] && R[0].t.match(/^(\d{1,3})\/(\d{2,3})$/);
   if (full) for (const [b, l, k] of [[2, t.j, 1], [3, t.c, 2]]) {
     const r = byNumber(b, `${+full[1]}/${+full[2]}`, t.f[0]?.[1] > .6 ? t.f[0][0] : -1); if (!r) continue;
     const p = l.findIndex(x => x[0] === r[0]); if (p >= 0) l.splice(p, 1); l.unshift([r[0], Math.max(r[1], t.s - .02)]); nd[k] = 0; hit = true;

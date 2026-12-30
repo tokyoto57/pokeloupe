@@ -1262,6 +1262,22 @@ function candsOf(r, l) {
   // Base européenne seulement si l'illustration manque dans la base japonaise (scores d'avant la correction par le numéro)
   const w = r.raw || [r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0]; return !r.j.length || (w[0] > w[1] + .08 && !(r.nd?.[1] < 4)) ? r.f : r.j;
 }
+// Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 2 ou 3 fois
+function tally(vs) {
+  const { l: L, p: lp } = readLang(vs), b = L === 'zh-cn' ? 2 : 1;
+  // Asie : les images où le numéro imprimé confirme la carte passent devant les autres
+  const nv = isAsia(L) ? vs.filter(v => v.nd?.[b] < 4) : [], use = nv.length ? nv : vs, ls = use.map(v => new Map(candsOf(v, L))).filter(m => m.size), sum = new Map();
+  for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
+  const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0]; if (!n) return { L, lp, rk, n, best, ok: false };
+  const lead = ls.filter(v => Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length, gap = (rk[0][1] - (rk[1]?.[1] ?? 0)) / n;
+  // Deux images suffisent quand le score est élevé et que rien d'autre ne lui ressemble (une seule si le numéro le confirme) ; sinon trois.
+  // Carte asiatique trouvée seulement dans la base européenne : on laisse plus de temps au numéro
+  let need = rk[0][1] / n >= .68 && gap >= .08 ? 2 : 3;
+  if (nv.length && vs.length >= 2 && gap >= .06) need = 1; else if (!nv.length && isAsia(L) && visMeta.cards[best][0][0] === 'f') need = 5;
+  // Sûr seulement si la moyenne des images l'est aussi, et si la dernière image est du même avis
+  const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = Math.max(...ls[n - 1].values());
+  return { L, lp, rk, n, best, ok: lead >= need && isGood(avg) && last - (ls[n - 1].get(best) ?? 0) < VT.amb };
+}
 function bindScanLangs(root, fn) { root.querySelectorAll('[data-sl]').forEach(b => b.addEventListener('click', () => { scanLang = b.dataset.sl; idb.set('scanLang', scanLang).catch(() => {}); document.querySelectorAll('[data-sl]').forEach(x => x.setAttribute('aria-pressed', x.dataset.sl === scanLang)); fn?.(); })); }
 
 // Base de prix du jour
@@ -1459,17 +1475,10 @@ const top1 = topOf(r);
     if (!good) { if (votes.length >= 8 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
     // Même carte que la dernière reconnue : on attend la suivante
     if (locked && heads(r).some(x => locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
-    // Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 3 fois
-    const vs = votes.filter(Boolean), { l: L, p: lp } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
-    for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
-    const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0], lead = ls.filter(v => v.size && Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length;
-    // Deux images suffisent quand le score est élevé et que rien d'autre ne lui ressemble ; sinon trois
-    const need = rk[0][1] / n >= .68 && (rk[0][1] - (rk[1]?.[1] ?? 0)) / n >= .08 ? 2 : 3;
-    // Sûr seulement si la moyenne des images l'est aussi, et si la dernière image est du même avis
-    const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = [...ls[n - 1]].sort((a, b) => b[1] - a[1])[0];
-    if (lead >= need && isGood(avg) && last[1] - (ls[n - 1].get(best) ?? 0) < VT.amb) {
+    const { L, lp, rk, n, best, ok } = tally(votes.filter(Boolean));
+    if (ok) {
       const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
-      locked = new Set([best, ...heads(r).map(x => x[0])]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, keepR({ ...r, no: vs.map(v => v.no).filter(Boolean).pop() }), lp); st('Reconnue');
+      const no = votes.map(v => v?.no).filter(Boolean).pop(); locked = new Set([best, ...heads(r).map(x => x[0])]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, keepR({ ...r, no }), lp); st('Reconnue');
     } else st('Je lis la carte…');
     await sleep(10);
   }

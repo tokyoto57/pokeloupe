@@ -2,7 +2,7 @@
 import asyncio, collections, glob, hashlib, io, json, math, os, random, re, subprocess, sys
 import cv2, numpy as np
 from PIL import Image
-PER = int(sys.argv[1]); LG = sys.argv[2].split(','); NF = 5; W, H = 720, 1008; BG = glob.glob('/tmp/val2017/*.jpg'); LOCAL = sys.argv[3] if len(sys.argv) > 3 else ''
+PER = int(sys.argv[1]); LG = sys.argv[2].split(','); NF = 6; W, H = 720, 1008; BG = glob.glob('/tmp/val2017/*.jpg'); LOCAL = sys.argv[3] if len(sys.argv) > 3 else ''
 K = [c[0] for c in json.load(open('data/vision/cards.json'))['cards']]; low = {k.lower(): k for k in K}; lz = {re.sub(r'-0*(\w+)$', r'-\1', k.lower()): k for k in K if k[0] == 'j'}
 hold = lambda i: int(hashlib.md5(i.encode()).hexdigest(), 16) % 12 == 0
 UA = {'User-Agent': 'PokeLoupe-vision-robot (personal collection app; github.com/tokyoto57/pokeloupe)'}; RAW = 'https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/'
@@ -23,7 +23,7 @@ async def fetch():
                 async with s.get(f'https://api.tcgdex.net/v2/{l}/cards') as r: j = await r.json()
                 cs = [(c['id'], c['image'] + '/high.webp', ('f:' if l in ('fr', 'en', 'de', 'it', 'es', 'pt') else 'j:') + c['id']) for c in j if c.get('image') and '/tcgp/' not in c['image']]
             cs = [c for c in cs if hold(c[0])]; random.Random(11).shuffle(cs); await asyncio.gather(*(one(l, u, k) for _, u, k in cs[:PER]))
-    return out
+    return sorted(out, key=lambda x: x[:2])
 if LOCAL: # images chinoises déjà sur place
     a = [c for c in cn() if hold(c[0])]; random.Random(11).shuffle(a); C = []
     for _, u, k in a[:PER]:
