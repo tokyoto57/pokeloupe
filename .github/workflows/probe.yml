@@ -1,0 +1,3 @@
+name: Editions locales
+on: { push: { branches: [v318], paths: ['scripts/alt.py'] } }
+jobs: { p: { runs-on: ubuntu-latest, timeout-minutes: 15, steps: [ { uses: actions/checkout@v4 }, { run: pip install -q aiohttp }, { run: python3 scripts/alt.py } ] } }

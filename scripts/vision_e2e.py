@@ -45,7 +45,7 @@ for part in range(NP):
 del C
 P = [subprocess.Popen(['node', 'scripts/vision_e2e.mjs', f'/tmp/e2e/{i}', f'/tmp/e2e/{i}.out', str(NF)]) for i in range(NP)]; assert not any(p.wait() for p in P)
 R = [x for i in range(NP) for x in json.load(open(f'/tmp/e2e/{i}.out'))]
-ALT = {l: json.load(open(f'history/alt-{l}.json'))['c'] for l in ('ko', 'zh-tw')}
+ALT = {l: json.load(open(f'history/alt-{l}.json'))['c'] for l in ('ko', 'zh-tw', 'th', 'id') if os.path.exists(f'history/alt-{l}.json')}
 for l in LG:
     r = [x for x in R if x['l'] == l]; n = len(r)
     if not n: continue
@@ -54,7 +54,7 @@ for l in LG:
         a = x['ans']; key = low.get(x['k'].lower()) or lz.get(re.sub(r'-0*(\w+)$', r'-\1', x['k'].lower()))
         if not a: t['rien'] += 1; continue
         t['rép'] += 1; t['images'] += a['f']; lo = a['L'] == l; t['langue'] += lo; conf[a['L']] += not lo
-        if not key: t['locale'] += 1; continue
+        if not key: t['locale'] += 1; m = re.match(r'(\d+)/(\d+)$', a.get('no') or ''); t['locok'] += bool(m and x['k'][2:].rsplit('-', 1)[0].lower() in [z[0].lower() for z in ALT.get(l, {}).get(f'{int(m[1])}/{int(m[2])}', [])]); continue
         t['connue'] += 1; ok = a['k'] == key; t['carte'] += ok; t['tout'] += ok and lo
         if not ok: bad.append((key, a['k'], a['L'], a.get('no')))
-    print(f"BILAN {l} : {n} cartes, réponse {t['rép']/n:.3f} en {t['images']/max(1,t['rép']):.1f} images ; langue {t['langue']/max(1,t['rép']):.4f} ; bonne édition {t['carte']/max(1,t['connue']):.4f} ; tout juste {t['tout']/max(1,t['connue']):.4f} ; éditions locales {t['locale']} ; confusions {dict(+conf)} ; erreurs {bad[:6]}")
+    print(f"BILAN {l} : {n} cartes, réponse {t['rép']/n:.3f} en {t['images']/max(1,t['rép']):.1f} images ; langue {t['langue']/max(1,t['rép']):.4f} ; bonne édition {t['carte']/max(1,t['connue']):.4f} ; tout juste {t['tout']/max(1,t['connue']):.4f} ; éditions locales {t['locok']}/{t['locale']} ; confusions {dict(+conf)} ; erreurs {bad[:6]}")

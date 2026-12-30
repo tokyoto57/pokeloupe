@@ -1246,9 +1246,11 @@ function readLang(rs) {
   const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -.3, it: -.3, es: -.3, pt: -.3, th: -.8, id: -.8, ko: -.3 };
   const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'); let zi = NET_LANGS.indexOf(scanZh);
   // Numéro lu qui n'existe que dans une base (Europe, Asie, Chine), ou mise en page nettement chinoise : preuve plus forte que l'écriture
-  const ev = [0, 0, 0]; for (const r of rs) { const d = r.nd; if (d) { const b = d.indexOf(Math.min(...d)); if (d[b] < 4 && d.every((x, k) => k === b || x > 8)) ev[b] += 3 / n; } if (r.raw && r.raw[2] > Math.max(r.raw[0], r.raw[1]) + .05) ev[2] += 2 / n; }
-  const evOf = l => ev[l === 'zh-cn' ? 2 : isAsia(l) ? 1 : 0];
-  if (ev[1] || ev[2]) zi = ev[2] > ev[1] ? cn : tw;
+  const ev = [0, 0, 0]; let zhl = 0; for (const r of rs) { const d = r.nd; if (d) { const b = d.indexOf(Math.min(...d)); if (d[b] < 4 && d.every((x, k) => k === b || x > 8)) ev[b] += 3 / n; } if (r.raw && r.raw[2] > Math.max(r.raw[0], r.raw[1]) + .05) zhl += 2 / n; }
+  const evOf = l => ev[l === 'zh-cn' ? 2 : isAsia(l) ? 1 : 0] + (l.startsWith('zh-') ? zhl : 0);
+  // Simplifié ou traditionnel : le numéro d'abord, puis l'écriture, puis la dernière forme choisie
+  const zc = rs.reduce((a, r) => a + (r.lang ? Math.log((r.lang[cn] + .02) / (r.lang[tw] + .02)) : 0), 0) / n + 2 * (ev[2] - ev[1]) + (scanZh === 'zh-cn' ? .5 : -.5);
+  zi = zc > 0 ? cn : tw;
   const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : evOf(l) + rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
   const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
   return { l: NET_LANGS[i], p: 1 / z };
@@ -1257,7 +1259,8 @@ function readLang(rs) {
 function candsOf(r, l) {
   if (l === 'zh-cn') return r.c?.length && r.c[0][1] >= Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0) - .06 ? r.c : [...r.f, ...r.j].sort((a, b) => b[1] - a[1]);
   if (!isAsia(l)) return r.f;
-  return (r.f[0]?.[1] ?? 0) > (r.j[0]?.[1] ?? 0) + .08 ? r.f : r.j;
+  // Base européenne seulement si l'illustration manque dans la base japonaise (scores d'avant la correction par le numéro)
+  const w = r.raw || [r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0]; return !r.j.length || (w[0] > w[1] + .08 && !(r.nd?.[1] < 4)) ? r.f : r.j;
 }
 function bindScanLangs(root, fn) { root.querySelectorAll('[data-sl]').forEach(b => b.addEventListener('click', () => { scanLang = b.dataset.sl; idb.set('scanLang', scanLang).catch(() => {}); document.querySelectorAll('[data-sl]').forEach(x => x.setAttribute('aria-pressed', x.dataset.sl === scanLang)); fn?.(); })); }
 
@@ -1273,12 +1276,12 @@ const priceDb = () => pxP ||= (async () => {
 })();
 
 // --- Carte reconnue ---
-const kdb = k => ({ j: 'ja', c: 'zh-cn' })[k[0]] || '', topOf = r => Math.max(...[r.f, r.j, r.c].map(l => l?.[0]?.[1] ?? 0)), heads = r => [r.f, r.j, r.c].map(l => l?.[0]).filter(Boolean), keepR = r => ({ f: r.f.slice(0, 4), j: r.j.slice(0, 4), c: (r.c || []).slice(0, 4), no: r.no });
+const kdb = k => ({ j: 'ja', c: 'zh-cn' })[k[0]] || '', topOf = r => Math.max(...[r.f, r.j, r.c].map(l => l?.[0]?.[1] ?? 0)), heads = r => [r.f, r.j, r.c].map(l => l?.[0]).filter(Boolean), keepR = r => ({ f: r.f.slice(0, 4), j: r.j.slice(0, 4), c: (r.c || []).slice(0, 4), no: r.no, raw: r.raw, nd: r.nd });
 // Éditions coréennes et taïwanaises absentes de la base japonaise : retrouvées par le numéro lu sur la carte et le Pokémon reconnu
 const altP = {};
 async function altFind(L, no, dex) {
-  const m = String(no || '').match(/^(\d{1,3})\/(\d{2,3})$/); if (!m || !['ko', 'zh-tw'].includes(L)) return null;
-  const d = await (altP[L] ||= fetch(`history/alt-${L}.json`).then(r => r.ok ? r.json() : null).catch(() => { altP[L] = null; return null; })), l = (d?.c[`${+m[1]}/${+m[2]}`] || []).filter(x => (x[1] || 0) === (dex || 0));
+  const m = String(no || '').match(/^(\d{1,3})\/(\d{2,3})$/); if (!m || !['ko', 'zh-tw', 'th', 'id'].includes(L)) return null;
+  const d = await (altP[L] ||= fetch(`history/alt-${L}.json`).then(r => r.ok ? r.json() : null).catch(() => { altP[L] = null; return null; })), l = (d?.c[`${+m[1]}/${+m[2]}`] || []).filter(x => !x[1] || !dex || x[1] === dex);
   return l.length === 1 ? { sid: l[0][0], num: m[1], off: +m[2], name: d.n[l[0][0]] } : null;
 }
 const itemKey = it => it.k + '|' + it.lang;
