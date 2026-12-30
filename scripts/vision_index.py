@@ -16,7 +16,7 @@ for i in range(0, len(new), 256):
         b.append(cv2.resize(im, (EW, EH), interpolation=cv2.INTER_AREA)[..., ::-1].transpose(2, 0, 1).astype(np.float32) / 127.5 - 1); ks.append(k)
     if b: E.append(np.clip(np.round(s.run(None, {'x': np.stack(b)})[0] * SC), -127, 127).astype(np.int8)); keep += ks
 F = [f for f in ('loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx', 'num.onnx') if f == 'emb.bin' or os.path.exists(f'{V}/{f}')]
-if not keep and old.get('files') == F: print('Aucune nouvelle carte'); sys.exit()
+if not keep and old.get('files') == F and old.get('v') == hashlib.sha1(b''.join(open(f'{V}/{f}', 'rb').read() for f in F)).hexdigest()[:10]: print('Aucune nouvelle carte'); sys.exit()
 E = np.concatenate(E); E.tofile(V + '/emb.bin'); cards = old['cards'] + [[k, meta[k][1] or k] for k in keep]; assert len(E) == len(cards)
 h = hashlib.sha1(b''.join(open(f'{V}/{f}', 'rb').read() for f in F)).hexdigest()[:10]
 import urllib.request
