@@ -80,7 +80,7 @@ def synth(l):  # efface les zones de texte d'une vraie carte et y écrit la lang
     return np.asarray(p)[..., ::-1].copy()
 exec(open('scripts/vision_train.py').read().split('def photo(im):')[1].join(['def photo(im):', '']).split('def bg(')[0].replace('U(.3, 1.8)', 'U(.2, .95)').replace('[3, 5, 7]', '[3]').replace("random.randint(30, 85)", "random.randint(55, 92)"))
 def view(im):
-    if random.random() < .7: k = U(.5, 1);  # même netteté pour toutes les langues, quelle que soit la source
+    k = U(.5, 1) if random.random() < .7 else 1  # même netteté pour toutes les langues, quelle que soit la source
     im = cv2.resize(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), (RW, RH), interpolation=cv2.INTER_LINEAR)
     s, j = U(-.03, .03), .03; q = np.float32([[(cx + (cx-.5)*2*s + U(-j, j)) * W, (cy + (cy-.5)*2*s + U(-j, j)) * H] for cx, cy in ((0, 0), (1, 0), (1, 1), (0, 1))])
     return photo(cv2.warpPerspective(im, cv2.getPerspectiveTransform(np.float32([[0, 0], [RW, 0], [RW, RH], [0, RH]]), q), (W, H), flags=cv2.INTER_LINEAR, borderValue=[U(0, 255)]*3))
