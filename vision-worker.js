@@ -52,7 +52,7 @@ const sideOf = (b, sid) => b === 'c' ? 0 : b === 'j' ? (/^(S|SV|M|MC|SM|CS|SC|AC
 // Textes possibles pour une carte ; null : numéro inconnu ou réimprimé tel quel (Collections Classiques) → ne compte pas
 function printed(key) {
   const b = key[0], id = key.slice(2), i = id.lastIndexOf('-'), sid = id.slice(0, i), lid = id.slice(i + 1).toUpperCase();
-  if (b === 'c') { const x = txt[key] || (/^\d+$/.test(lid) && off.c[sid] ? `${lid}/${String(off.c[sid]).padStart(3, '0')}` : ''); return /^\d+\/./.test(x) ? [x.toUpperCase()] : null; } // Chine continentale
+  if (b === 'c') { const x = txt[key] || (/^\d+$/.test(lid) && off.c[sid] ? `${lid}/${String(off.c[sid]).padStart(3, '0')}` : ''); return /^\d+\/./.test(x) ? [x.toUpperCase()] : ['~']; } // Chine continentale
   if (/^(30th-c|cel25cc|cel25c)$/.test(sid)) return null;
   const g = lid.match(/^(TG|GG)\d+$/); if (g) return [`${lid}/${g[1] === 'TG' ? 'TG30' : 'GG70'}`];
   if (!/^\d+$/.test(lid)) return /^[A-Z]{2,}\d+$/.test(lid) && /p$/.test(sid) ? [lid] : null;

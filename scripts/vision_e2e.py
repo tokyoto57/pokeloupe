@@ -56,5 +56,5 @@ for l in LG:
         t['rép'] += 1; t['images'] += a['f']; lo = a['L'] == l; t['langue'] += lo; conf[a['L']] += not lo
         if not key: t['locale'] += 1; continue
         t['connue'] += 1; ok = a['k'] == key; t['carte'] += ok; t['tout'] += ok and lo
-        if not ok: bad.append((key, a['k'], a['L'], a['no']))
+        if not ok: bad.append((key, a['k'], a['L'], a.get('no')))
     print(f"BILAN {l} : {n} cartes, réponse {t['rép']/n:.3f} en {t['images']/max(1,t['rép']):.1f} images ; langue {t['langue']/max(1,t['rép']):.4f} ; bonne édition {t['carte']/max(1,t['connue']):.4f} ; tout juste {t['tout']/max(1,t['connue']):.4f} ; éditions locales {t['locale']} ; confusions {dict(+conf)} ; erreurs {bad[:6]}")
