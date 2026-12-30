@@ -8,7 +8,7 @@ const T = 'https://api.tcgdex.net/v2', sleep = ms => new Promise(r => setTimeout
 async function jget(u) { for (let i = 0; i < 4; i++) { try { const r = await fetch(u, UA); if (r.status === 404) return null; if (r.ok) return await r.json(); } catch {} await sleep(1500 * (i + 1)); } return null; }
 async function pool(items, n, fn) { const q = items.slice(); await Promise.all(Array.from({ length: n }, async () => { while (q.length) await fn(q.shift()); })); }
 const num = v => { v = Number(v); return v > 0 ? v : null; }, r2 = v => Math.round(v * 100) / 100;
-let map = {}; try { map = JSON.parse(await fs.readFile(OUT + '/map.json', 'utf8')); } catch {}
+const cnm = {}; let map = {}; try { map = JSON.parse(await fs.readFile(OUT + '/map.json', 'utf8')); } catch {}
 const pocket = new Set(((await jget(`${T}/fr/series/tcgp`))?.sets || []).map(s => s.id)), setOf = id => id.slice(0, id.lastIndexOf('-'));
 const day = Math.floor(Date.now() / 864e5), todo = [];
 for (const [b, langs] of [['f', ['fr', 'en']], ['j', ['ja']]]) {
@@ -32,8 +32,9 @@ const cm = new Map(((await jget('https://downloads.s3.cardmarket.com/productCata
 const tp = new Map();
 for (const cat of [3, 85]) { const gs = (await jget(`https://tcgcsv.com/tcgplayer/${cat}/groups`))?.results || []; await pool(gs, 4, async g => { for (const x of (await jget(`https://tcgcsv.com/tcgplayer/${cat}/${g.groupId}/prices`))?.results || []) { const v = num(x.marketPrice) ?? num(x.midPrice); if (v) { if (!tp.has(x.productId)) tp.set(x.productId, {}); tp.get(x.productId)[x.subTypeName] = v; } } await sleep(100); }); }
 if (cm.size < 20000 || tp.size < 10000) { console.error('Sources incomplètes', cm.size, tp.size); process.exit(1); }
+for (const [id, ic] of Object.entries(JSON.parse(await fs.readFile('history/cn/market.json', 'utf8').catch(() => '{}')))) cnm['c:' + id] = [ic, 0]; // cartes chinoises : produit chinois
 const fx = Number((await jget('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR'))?.rates?.EUR) || 0.86, p = {};
-for (const [k, [ic, it]] of Object.entries(map)) {
+for (const [k, [ic, it]] of Object.entries({ ...map, ...cnm })) {
   const g = cm.get(ic), t = tp.get(it) || {}, val = s => g ? ['avg7', 'avg30', 'avg1', 'trend', 'avg'].map(x => num(g[x + s])).find(Boolean) ?? null : null;
   const mix = (c, u) => { const e = u ? r2(u * fx) : null; return e != null && (c == null || (e >= 2 && e > c * 5) || (c >= 2 && c > e * 5)) ? e : c; };
   const a = mix(val(''), t.Normal ?? t.Holofoil ?? t.Unlimited ?? t['Unlimited Holofoil']), rv = mix(val('-holo'), t['Reverse Holofoil']);
