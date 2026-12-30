@@ -1,5 +1,5 @@
 # Robot PokéLoupe, reconnaissance visuelle : langue de la carte, lue sur l'écriture (réseau exécuté ensuite sur le téléphone)
-# Vraies images dans 10 langues. Coréen et chinois simplifié n'ont aucune image dans la base : on écrit du texte de ces langues
+# Vraies images dans les 12 langues (coréen : pokemoncard.co.kr, chinois simplifié : PTCG-CHS-Datasets). En complément, on écrit du texte de ces langues
 # sur de vraies cartes, et on fait la même chose avec toutes les autres langues pour que le réseau juge l'écriture, pas le montage.
 import asyncio, hashlib, io, json, math, os, random, re, sys, time
 import cv2, numpy as np
@@ -26,15 +26,18 @@ async def fetch():
             d = await get(f"{T}/{l}/cards/{c['id']}", True)
             if d: grab(d, l)
         async def img(l, c):
-            b = await get(c['image'] + '/high.webp')
+            b = await get(c['image'] if c['image'][-4:] in ('.png', '.jpg') else c['image'] + '/high.webp')
             if not b: return
             try: im = Image.open(io.BytesIO(b)).convert('RGBA'); g = Image.new('RGBA', im.size, (128, 128, 128, 255)); im = Image.alpha_composite(g, im).convert('RGB').resize((RW, RH), Image.LANCZOS)
             except Exception: return
             f = f"{D}/{l}_{re.sub(r'[^A-Za-z0-9.-]', '_', c['id'])}.jpg"; im.save(f, quality=92); items.append([f, l, c['id']])
         jobs = []; R = random.Random(3)
         for l in L:
-            cs = await get(f'{T}/{l}/cards', True) or []; im = [c for c in cs if c.get('image') and '/tcgp/' not in c['image']]
-            R.shuffle(im); R.shuffle(cs); jobs += [img(l, c) for c in im[:PER]] + [card(l, c) for c in (im or cs)[:350]]
+            cs = await get(f'{T}/{l}/cards', True) or []
+            if l == 'ko': cs += [{'id': 'KO' + p, 'image': 'https://cards.image.pokemonkorea.co.kr/data/' + p} for p in json.load(open('scripts/ko_img.json'))]
+            if l == 'zh-cn': cs += [{'id': f"CN{x['id']}-{n}", 'image': 'https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/' + v[0] + '.png'} for x in (json.load(open('history/cn/' + f)) for f in sorted(os.listdir('history/cn')) if f not in ('index.json', 'market.json')) for n, v in x['cards'].items()]
+            im = [c for c in cs if c.get('image') and '/tcgp/' not in c['image']]
+            R.shuffle(im); R.shuffle(cs); jobs += [img(l, c) for c in im[:PER]] + [card(l, c) for c in [c for c in (im or cs) if c['id'][:2] not in ('KO', 'CN')][:350] + ([c for c in cs if c['id'][:2] != 'KO'][:350] if l == 'ko' else [])]
         await asyncio.gather(*jobs)
     dn = json.load(open('data/dex-names.json'))
     from opencc import OpenCC
@@ -77,7 +80,8 @@ def synth(l):  # efface les zones de texte d'une vraie carte et y écrit la lang
     return np.asarray(p)[..., ::-1].copy()
 exec(open('scripts/vision_train.py').read().split('def photo(im):')[1].join(['def photo(im):', '']).split('def bg(')[0].replace('U(.3, 1.8)', 'U(.2, .95)').replace('[3, 5, 7]', '[3]').replace("random.randint(30, 85)", "random.randint(55, 92)"))
 def view(im):
-    if random.random() < .5: k = U(.6, 1); im = cv2.resize(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), (RW, RH), interpolation=cv2.INTER_LINEAR)
+    if random.random() < .7: k = U(.5, 1);  # même netteté pour toutes les langues, quelle que soit la source
+    im = cv2.resize(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), (RW, RH), interpolation=cv2.INTER_LINEAR)
     s, j = U(-.03, .03), .03; q = np.float32([[(cx + (cx-.5)*2*s + U(-j, j)) * W, (cy + (cy-.5)*2*s + U(-j, j)) * H] for cx, cy in ((0, 0), (1, 0), (1, 1), (0, 1))])
     return photo(cv2.warpPerspective(im, cv2.getPerspectiveTransform(np.float32([[0, 0], [RW, 0], [RW, RH], [0, RH]]), q), (W, H), flags=cv2.INTER_LINEAR, borderValue=[U(0, 255)]*3))
 T_ = lambda a: torch.from_numpy(np.ascontiguousarray(a[..., ::-1])).permute(2, 0, 1).float() / 127.5 - 1
@@ -88,12 +92,15 @@ class DS(torch.utils.data.IterableDataset):
         while True:
             c = int(np.random.choice(len(L), p=P)); l = L[c]; real = TR[l] and random.random() > (.5 if l == 'zh-tw' else .22)
             yield T_(view(cv2.imread(random.choice(TR[l])) if real else synth(l))), c
+ARCH = sys.argv[4] if len(sys.argv) > 4 else 'mobilenetv3_small_100'
 class Net(nn.Module):
     def __init__(s):
-        super().__init__(); s.b = timm.create_model('mobilenetv3_small_100', pretrained='--test' not in sys.argv, num_classes=len(L), drop_rate=.1)
+        super().__init__(); s.b = timm.create_model(ARCH, pretrained='--test' not in sys.argv, num_classes=len(L), drop_rate=.1)
     def forward(s, x): return s.b(x)
 if __name__ == '__main__':
-    net = Net(); BS = 48; dl = iter(torch.utils.data.DataLoader(DS(), batch_size=BS, num_workers=4, prefetch_factor=4)); opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=.03); t0 = time.time(); step = 0; run = 2.5
+    net = Net(); BS = 48
+    if len(sys.argv) > 5 and os.path.exists(sys.argv[5]): net.load_state_dict(torch.load(sys.argv[5])); print('reprise', sys.argv[5])
+    dl = iter(torch.utils.data.DataLoader(DS(), batch_size=BS, num_workers=4, prefetch_factor=4)); opt = torch.optim.AdamW(net.parameters(), lr=1e-3, weight_decay=.03); t0 = time.time(); step = 0; run = 2.5
     while (e := (time.time() - t0) / 60 / MINUTES) < 1:
         for g in opt.param_groups: g['lr'] = 1.2e-3 * min(1, step / 300) * (.5 + .5 * math.cos(math.pi * e)) + 1e-6
         x, y = next(dl); loss = F.cross_entropy(net(x), y, label_smoothing=.03); opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 2); opt.step(); step += 1; run = run * .98 + loss.item() * .02

@@ -1,16 +1,24 @@
 name: Entraînement de la langue
 on:
   workflow_dispatch:
+  push:
+    branches: [v318]
+    paths: ['scripts/vision_lang.py']
+permissions: { contents: read, actions: read }
 jobs:
   lang:
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    strategy: { fail-fast: false, matrix: { include: [ { n: s, arch: mobilenetv3_small_100, min: 170 }, { n: l, arch: mobilenetv3_large_100, min: 270 } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: sudo apt-get update -qq && sudo apt-get install -qq -y fonts-noto-cjk fonts-noto-core fonts-dejavu fonts-liberation fonts-lato fonts-thai-tlwg > /dev/null
       - run: pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu && pip install -q timm opencv-python-headless onnx numpy aiohttp pillow opencc-python-reimplemented
-      - run: python scripts/vision_lang.py /tmp/out 270 3000
+      - uses: actions/download-artifact@v4
+        if: matrix.n == 's'
+        with: { name: model-lang, path: /tmp/prev, run-id: 52521175076, github-token: '${{ github.token }}' }
+      - run: python scripts/vision_lang.py /tmp/out ${{ matrix.min }} 3000 ${{ matrix.arch }} /tmp/prev/lang.pt
       - uses: actions/upload-artifact@v4
-        with: { name: model-lang, path: /tmp/out, retention-days: 14 }
+        with: { name: 'model-lang-${{ matrix.n }}', path: /tmp/out, retention-days: 14 }
