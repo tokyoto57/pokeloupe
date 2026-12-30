@@ -4,7 +4,7 @@
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const LW = 160, LH = 224, D = 128;
 let EW = 128, EH = 176, GW = 288, GH = 400; // tailles d'entrée, données par cards.json
-let loc, emb, lng, num, keys, off, E, base, N, qs;
+let loc, emb, lng, num, keys, off, txt, E, base, N, qs;
 async function bytes(u, tick) {
   const r = await fetch(u); if (!r.ok) throw new Error(u);
   const rd = r.body.getReader(), parts = []; let n = 0;
@@ -21,7 +21,7 @@ async function init(m) {
   loc = await ort.InferenceSession.create(a, o); emb = await ort.InferenceSession.create(b, o);
   if (g) lng = await ort.InferenceSession.create(g, o);
   if (nb) num = await ort.InferenceSession.create(nb, o);
-  keys = m.keys; off = m.off || { f: {}, j: {} };
+  keys = m.keys; off = { f: {}, j: {}, c: {}, ...m.off }; txt = m.txt || {};
   E = new Int8Array(e.buffer); N = E.length / D; base = Uint8Array.from(m.base); qs = m.scale;
   postMessage({ t: 'ready' });
 }
@@ -48,13 +48,15 @@ function warp(px, W, H, q, w, h, ss) {
 }
 // --- Numéro imprimé (« 182/189 ») : départage les cartes à l'illustration identique ---
 const CH = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/-', NW = 320, NH = 96, NT = 160, NC = 39, CAP = .16;
-const sideOf = (b, sid) => b === 'j' ? (/^(S|SV|M|MC|SM|CS|SC|AC|SN)/.test(sid) ? 0 : 1) : (/^(sv|swsh|sm|me|30th|cel25|det)/.test(sid) ? 0 : 1);
+const sideOf = (b, sid) => b === 'c' ? 0 : b === 'j' ? (/^(S|SV|M|MC|SM|CS|SC|AC|SN)/.test(sid) ? 0 : 1) : (/^(sv|swsh|sm|me|30th|cel25|det)/.test(sid) ? 0 : 1);
 // Textes possibles pour une carte ; null : numéro inconnu ou réimprimé tel quel (Collections Classiques) → ne compte pas
 function printed(key) {
   const b = key[0], id = key.slice(2), i = id.lastIndexOf('-'), sid = id.slice(0, i), lid = id.slice(i + 1).toUpperCase();
+  if (b === 'c') { const x = txt[key] || (/^\d+$/.test(lid) && off.c[sid] ? `${lid}/${String(off.c[sid]).padStart(3, '0')}` : ''); return /^\d+\/./.test(x) ? [x.toUpperCase()] : null; } // Chine continentale
   if (/^(30th-c|cel25cc|cel25c)$/.test(sid)) return null;
   const g = lid.match(/^(TG|GG)\d+$/); if (g) return [`${lid}/${g[1] === 'TG' ? 'TG30' : 'GG70'}`];
   if (!/^\d+$/.test(lid)) return /^[A-Z]{2,}\d+$/.test(lid) && /p$/.test(sid) ? [lid] : null;
+  if (b === 'j' && /^(SV|S|SM|XY|BW|M)-P$/.test(sid)) return [`${lid}/${sid}`, `${lid.padStart(3, '0')}/${sid}`];
   const o = off[b][sid]; if (!o || /(^|\W|[a-z])p$|-P$|^mc|^tk|^2\d{3}|^fut|^pop/i.test(sid)) return ['~' + lid]; // promo : numéro sans total
   const n = String(parseInt(lid, 10)), z = n.padStart(3, '0'), oz = String(o).padStart(3, '0');
   return [...new Set([`${lid}/${o}`, `${lid}/${oz}`, `${n}/${o}`, `${z}/${oz}`])];
@@ -76,36 +78,39 @@ async function readNum(px, W, H, q, side) {
   return { P, t, lp };
 }
 // Corrige les scores visuels avec le numéro lu : pénalité d'autant plus forte que le numéro de la carte est peu crédible
-async function withNumber(px, W, H, q, t) {
-  const all = [...t.f.map(x => ['f', x]), ...t.j.map(x => ['j', x])], close = l => l.length > 1 && l[0][1] - l[1][1] < .12;
-  if (!num || t.s < .5 || !(close(t.f) || close(t.j) || t.s < .68)) return null;
-  const lim = t.s - .16, use = all.filter(([, x]) => x[1] > lim).map(([b, x]) => { const k = keys[x[0]]; return { x, side: sideOf(b, k.slice(2, k.lastIndexOf('-'))), txt: printed(k) }; });
+async function withNumber(px, W, H, q, t, local) {
+  if (!num || t.s < .5) return null;
+  const all = [...t.f.map(x => ['f', x, t.s]), ...t.j.map(x => ['j', x, t.s]), ...t.c.map(x => ['c', x, t.c[0][1]])];
+  const use = all.filter(([, x, s]) => x[1] > s - .16).map(([b, x]) => { const k = keys[x[0]]; return { x, side: sideOf(b, k.slice(2, k.lastIndexOf('-'))), txt: printed(k) }; });
   const R = [null, null]; for (const s of [0, 1]) if (use.some(u => u.side === s)) R[s] = await readNum(px, W, H, q, s);
   // Lecture fiable : du texte « 12/34 » (ou un numéro de promo), sans hésitation
-  const ok = R.map(r => r && /^([A-Z]{0,4}\d{1,3}\/[A-Z]{0,2}\d{2,3}|[A-Z]{2,4}\d{2,3})$/.test(r.t) && r.lp > -2.5);
+  const ok = R.map(r => r && /^([A-Z]{0,4}\d{1,4}\/[A-Z]{0,2}\d{2,3}|\d{3}\/[A-Z]{1,2}-P|[A-Z]{2,4}\d{2,3})$/.test(r.t) && r.lp > -2.5);
   if (!ok[0] && !ok[1]) return R[0]?.t || R[1]?.t || '';
+  let hit = false;
   for (const u of use) {
     if (!ok[u.side] || !u.txt) continue; const r = R[u.side];
-    const d = u.txt[0][0] === '~' ? 12 : Math.min(12, Math.max(0, r.lp - Math.max(...u.txt.map(s => ctc(r.P, s)))));
-    u.x[1] -= Math.min(CAP, d * .02);
+    u.d = u.txt[0][0] === '~' ? 12 : Math.min(12, Math.max(0, r.lp - Math.max(...u.txt.map(s => ctc(r.P, s)))));
+    if (u.d < 5) hit = true;
   }
-  t.f.sort((a, b) => b[1] - a[1]); t.j.sort((a, b) => b[1] - a[1]); return (ok[0] ? R[0].t : '') || R[1].t;
+  // Coréen, thaï… : si aucune carte connue ne porte ce numéro, c'est une édition propre au pays → le visuel décide, l'appli cherche l'édition par le numéro
+  if (hit || !local) for (const u of use) if (u.d) u.x[1] -= Math.min(CAP, u.d * .02);
+  for (const l of [t.f, t.j, t.c]) l.sort((a, b) => b[1] - a[1]); return (ok[0] ? R[0].t : '') || R[1].t;
 }
 const run = async (s, d, w, h) => (await s.run({ x: new ort.Tensor('float32', d, [1, 3, h, w]) })).y.data;
 // Meilleures cartes de chaque base : européenne (1), japonaise (2)
 function search(z, k = 30) {
-  const tops = [null, [], []];
+  const tops = [null, [], [], []];
   for (let i = 0, o = 0; i < N; i++, o += D) {
     let s = 0; for (let j = 0; j < D; j += 4) s += E[o + j] * z[j] + E[o + j + 1] * z[j + 1] + E[o + j + 2] * z[j + 2] + E[o + j + 3] * z[j + 3];
     const top = tops[base[i]];
     if (top.length < k || s > top[top.length - 1][1]) { let p = top.length; while (p && top[p - 1][1] < s) p--; top.splice(p, 0, [i, s]); if (top.length > k) top.pop(); }
   }
-  const f = tops[1].map(([i, s]) => [i, s / qs]), j = tops[2].map(([i, s]) => [i, s / qs]); return { f, j, s: Math.max(f[0]?.[1] ?? 0, j[0]?.[1] ?? 0) };
+  const [f, j, c] = [1, 2, 3].map(b => tops[b].map(([i, s]) => [i, s / qs])); return { f, j, c, s: Math.max(f[0]?.[1] ?? 0, j[0]?.[1] ?? 0, c[0]?.[1] ?? 0) };
 }
 async function look(px, W, H) {
   const r = await run(loc, warp(px, W, H, [0, 0, W, 0, W, H, 0, H], LW, LH, Math.max(1, Math.round(W / LW))), LW, LH), p = 1 / (1 + Math.exp(-r[8]));
   let q = Array.from(r.slice(0, 8), (v, i) => v * (i % 2 ? H : W));
-  if (p < .5) return { p, q, f: [], j: [] };
+  if (p < .5) return { p, q, f: [], j: [], c: [] };
   const w = Math.hypot(q[2] - q[0], q[3] - q[1]), ss = Math.max(1, Math.min(5, Math.round(w / EW)));
   let t = search(await run(emb, warp(px, W, H, q, EW, EH, ss), EW, EH));
   if (t.s < .56) { // carte à l'envers ? seulement si c'est nettement mieux dans l'autre sens
@@ -113,11 +118,9 @@ async function look(px, W, H) {
   }
   let lang = null;
   if (lng && t.s > .5) { const o = await run(lng, warp(px, W, H, q, GW, GH, Math.max(1, Math.round(w / GW))), GW, GH), m = Math.max(...o), e = Array.from(o, v => Math.exp(v - m)), z = e.reduce((a, b) => a + b, 0); lang = e.map(v => v / z); }
-  // Chinois : numérotation propre à la Chine continentale → le numéro est lu pour l'afficher, pas pour choisir la carte
-  let no = null;
-  if (num && lang && lang[8] + lang[9] > .5) { const r = await readNum(px, W, H, q, 0); no = r.lp > -2.5 && /^\d{3}\/\d{3}$/.test(r.t) ? r.t : null; }
-  else no = await withNumber(px, W, H, q, t);
-  return { p, q, f: t.f.slice(0, 6), j: t.j.slice(0, 6), lang, no };
+  // Ressemblance avant correction par le numéro : la mise en page aide à reconnaître une carte de Chine continentale
+  const raw = [t.f, t.j, t.c].map(l => l[0]?.[1] ?? 0), no = await withNumber(px, W, H, q, t, lang && lang[7] + lang[8] + lang[10] + lang[11] > .5);
+  return { p, q, f: t.f.slice(0, 6), j: t.j.slice(0, 6), c: t.c.slice(0, 6), raw, lang, no };
 }
 onmessage = async ({ data: m }) => {
   try {

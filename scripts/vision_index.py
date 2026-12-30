@@ -29,5 +29,7 @@ for f in json.load(open('history/asia/index.json'))['files']:
     o = json.load(open(f'history/asia/{f}.json')).get('o')
     if o and not OFF['j'].get(f): OFF['j'][f] = o
 OFF = {b: {k: v for k, v in d.items() if v} for b, d in OFF.items()}
-json.dump({'v': h, 'off': OFF, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+CN = [d for d in (json.load(open('history/cn/' + f)) for f in sorted(os.listdir('history/cn'))) if 'o' in d]; OFF['c'] = {d['id']: d['o'] for d in CN if d['o']}
+TXT = {f"c:{d['id']}-{l}": c[5] for d in CN for l, c in d['cards'].items() if len(c) > 5}  # numéros imprimés particuliers
+json.dump({'v': h, 'off': OFF, 'txt': TXT, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('OK', len(keep), 'nouvelles cartes,', len(cards), 'au total')

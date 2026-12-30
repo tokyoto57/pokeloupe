@@ -1,0 +1,19 @@
+name: Cartes en chinois simplifié (chaque semaine)
+on:
+  schedule:
+    - cron: '23 3 * * 2'
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: prices, cancel-in-progress: false }
+jobs:
+  cn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q numpy
+      - run: python3 scripts/cn.py && python3 scripts/cn_market.py
+      - run: |
+          git config user.name pokeloupe-robot && git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add history/cn && git diff --cached --quiet && exit 0
+          git commit -q -m "Cartes chinoises du $(date -u +%F)" && git pull -q --rebase && git push -q

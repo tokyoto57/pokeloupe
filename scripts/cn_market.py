@@ -76,6 +76,7 @@ for sid, (r, C) in best.items():
     for i in bad: del A[i]
     for i, j in A.items(): out[f'{sid}-{C[i][0]}'] = Q[j][2]['idProduct']
     rows.append((sid, n, m, 'exp', e, 'score', round(s, 2), 'reliées', len(A), 'même place', round(diag, 2), 'type', round(kd, 2), 'retirées', len(bad), 'jumeaux', sum(1 for v in gr.values() if len(v) > 1), 'prix', sum(1 for j in A.values() if (G.get(Q[j][2]['idProduct']) or {}).get('avg30'))))
+if len(out) < 8000: raise SystemExit('Liaisons incomplètes')
 json.dump(out, open('history/cn/market.json', 'w'), separators=(',', ':'), sort_keys=True)
 for r in rows: print('LIEN', *r)
 print('TOTAL', len(out), 'reliées')

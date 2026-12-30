@@ -21,6 +21,7 @@ for c in D['collections']:
         s = S.setdefault(safe(code), {'code': code, 'cards': {}, 'date': c['salesDate'], 'name': c['name']}); s['date'] = min(s['date'] or '9', c['salesDate'] or '9')
         a, _, t = num.partition('/'); lid = safe(a) + ('p' if t.upper().endswith('P') and not a.upper().endswith('P') and '-' in t else '')
         s['cards'].setdefault(lid, []).append((x['image'][4:-4], x['name'].strip(), d.get('rarityText') or '', int(d.get('pokedexCode') or 0) if str(d.get('pokedexCode') or '0').isdigit() else 0, num, t, d.get('cardType'), sum(len(d.get(k) or []) for k in ('abilityItemList', 'cardFeatureItemList'))))
+if sum(len(s['cards']) for s in S.values()) < 13000: sys.exit('Liste incomplète')
 O = 'history/cn'; os.makedirs(O, exist_ok=True); L = []; V = collections.defaultdict(set); ATT = {}
 for sid, s in S.items():
     o = own.get(s['code']); tot = collections.Counter(v[0][5] for v in s['cards'].values() if v[0][5].isdigit()).most_common(1); off = int(tot[0][0]) if tot else 0; cards = {}
