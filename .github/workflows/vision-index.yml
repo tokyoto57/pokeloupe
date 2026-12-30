@@ -34,6 +34,7 @@ jobs:
           python -c "import json,os;json.dump([c[0] for c in json.load(open('data/vision/cards.json'))['cards']] if os.path.exists('data/vision/cards.json') else [],open('/tmp/known.json','w'))"
           python scripts/vision_fetch.py /tmp/ref /tmp/known.json
           python scripts/vision_index.py /tmp/ref
+          python scripts/vision_twins.py
           git config user.name pokeloupe-robot && git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add data/vision && git diff --cached --quiet && exit 0
           git commit -q -m "Empreintes des cartes du $(date -u +%F)" && git pull -q --rebase && git push -q

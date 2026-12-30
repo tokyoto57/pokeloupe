@@ -1229,7 +1229,7 @@ function vision(onLoad) {
         if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
       };
       visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
-      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, off: m.off, txt: m.txt, keys: m.cards.map(c => c[0]), size: m.size, scale: m.scale, base: m.cards.map(c => ({ j: 2, c: 3 })[c[0][0]] || 1) });
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, off: m.off, txt: m.txt, tw: m.tw, keys: m.cards.map(c => c[0]), size: m.size, scale: m.scale, base: m.cards.map(c => ({ j: 2, c: 3 })[c[0][0]] || 1) });
     });
   })().catch(e => { visP = null; visW?.terminate(); throw e; });
 }
@@ -1244,8 +1244,12 @@ function readLang(rs) {
   if (scanLang !== 'auto') return { l: scanLang, p: 1 };
   // Léger avantage au français (langue de l'appli) en cas de doute. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
   const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -.3, it: -.3, es: -.3, pt: -.3, th: -.8, id: -.8, ko: -.3 };
-  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'), zi = NET_LANGS.indexOf(scanZh);
-  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
+  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'); let zi = NET_LANGS.indexOf(scanZh);
+  // Numéro lu qui n'existe que dans une base (Europe, Asie, Chine), ou mise en page nettement chinoise : preuve plus forte que l'écriture
+  const ev = [0, 0, 0]; for (const r of rs) { const d = r.nd; if (d) { const b = d.indexOf(Math.min(...d)); if (d[b] < 4 && d.every((x, k) => k === b || x > 8)) ev[b] += 3 / n; } if (r.raw && r.raw[2] > Math.max(r.raw[0], r.raw[1]) + .05) ev[2] += 2 / n; }
+  const evOf = l => ev[l === 'zh-cn' ? 2 : isAsia(l) ? 1 : 0];
+  if (ev[1] || ev[2]) zi = ev[2] > ev[1] ? cn : tw;
+  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : evOf(l) + rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
   const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
   return { l: NET_LANGS[i], p: 1 / z };
 }
