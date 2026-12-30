@@ -1,3 +1,3 @@
 name: Sonde
 on: { push: { branches: [v318], paths: ['scripts/cn_market.py'] } }
-jobs: { p: { runs-on: ubuntu-latest, timeout-minutes: 15, steps: [ { uses: actions/checkout@v4 }, { run: pip install -q numpy }, { run: python3 scripts/cn_market.py } ] } }
+jobs: { p: { runs-on: ubuntu-latest, timeout-minutes: 15, steps: [ { uses: actions/checkout@v4 }, { run: pip install -q numpy }, { run: python3 scripts/cn.py }, { run: python3 scripts/cn_market.py }, { run: "cat history/cn/market.json | gzip -9 | base64 -w 1200 | sed s,^,MK=," } ] } }
