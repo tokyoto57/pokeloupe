@@ -80,10 +80,11 @@ async function readNum(px, W, H, q, side) {
 // Corrige les scores visuels avec le numéro lu : pénalité d'autant plus forte que le numéro de la carte est peu crédible
 // Cartes japonaises et chinoises par numéro imprimé (« 43/187 ») : rattrape celles dont l'image de référence est mauvaise
 let numIdx = null;
-function byNumber(b, n) {
+function byNumber(b, n, f) {
   if (!numIdx) { numIdx = new Map(); for (let i = 0; i < N; i++) if (base[i] > 1) { const m = printed(keys[i])?.[0].match(/^(\d+)\/(\d+)$/); if (m) { const k = `${base[i]}:${+m[1]}/${+m[2]}`; numIdx.has(k) ? numIdx.get(k).push(i) : numIdx.set(k, [i]); } } }
-  const l = (numIdx.get(`${b}:${n}`) || []).map(i => [i, sc[i] / qs]).sort((x, y) => y[1] - x[1]);
-  return l[0]?.[1] >= .35 && (l.length < 2 || l[0][1] - l[1][1] > .08) ? l[0] : null;
+  const l = (numIdx.get(`${b}:${n}`) || []).map(i => { let d = 0; if (f >= 0) for (let k = 0; k < D; k++) d += E[i * D + k] * E[f * D + k]; return [i, Math.max(sc[i] / qs, d / qs / qs)]; }) // ressemblance à l'image, ou à la carte européenne reconnue
+   .sort((x, y) => y[1] - x[1]);
+  return l[0]?.[1] >= .33 && (l.length < 2 || l[0][1] - l[1][1] > .08) ? l[0] : null;
 }
 async function withNumber(px, W, H, q, t, local, asia) {
   if (!num || t.s < .5) return null;
@@ -102,7 +103,7 @@ async function withNumber(px, W, H, q, t, local, asia) {
   }
   const full = asia && !hit && ok[0] && R[0].lp > -1.2 && R[0].t.match(/^(\d{1,3})\/(\d{2,3})$/);
   if (full) for (const [b, l, k] of [[2, t.j, 1], [3, t.c, 2]]) {
-    const r = byNumber(b, `${+full[1]}/${+full[2]}`); if (!r) continue;
+    const r = byNumber(b, `${+full[1]}/${+full[2]}`, t.f[0]?.[1] > .6 ? t.f[0][0] : -1); if (!r) continue;
     const p = l.findIndex(x => x[0] === r[0]); if (p >= 0) l.splice(p, 1); l.unshift([r[0], Math.max(r[1], t.s - .02)]); nd[k] = 0; hit = true;
   }
   // Coréen, thaï… : si aucune carte connue ne porte ce numéro, c'est une édition propre au pays → le visuel décide, l'appli cherche l'édition par le numéro
