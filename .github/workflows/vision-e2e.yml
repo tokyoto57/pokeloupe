@@ -1,0 +1,15 @@
+name: Test de bout en bout (12 langues)
+on:
+  workflow_dispatch:
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { l: ['fr,en', 'de,it', 'es,pt', 'ja,ko', 'zh-tw,th', 'zh-cn,id'] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q opencv-python-headless numpy aiohttp pillow && mkdir /tmp/nm && cd /tmp/nm && npm init -y > /dev/null && ONNXRUNTIME_NODE_INSTALL=skip npm i onnxruntime-node > /dev/null
+      - run: curl -sL http://images.cocodataset.org/zips/val2017.zip -o /tmp/bg.zip && unzip -q /tmp/bg.zip -d /tmp
+      - run: ORT=/tmp/nm/node_modules/onnxruntime-node python scripts/vision_e2e.py 240 ${{ matrix.l }}

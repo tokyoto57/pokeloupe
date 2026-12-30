@@ -16,7 +16,7 @@ for i in range(0, len(new), 256):
         b.append(cv2.resize(im, (EW, EH), interpolation=cv2.INTER_AREA)[..., ::-1].transpose(2, 0, 1).astype(np.float32) / 127.5 - 1); ks.append(k)
     if b: E.append(np.clip(np.round(s.run(None, {'x': np.stack(b)})[0] * SC), -127, 127).astype(np.int8)); keep += ks
 F = [f for f in ('loc.onnx', 'emb.onnx', 'emb.bin', 'lang.onnx', 'num.onnx') if f == 'emb.bin' or os.path.exists(f'{V}/{f}')]
-if not keep and old.get('files') == F: print('Aucune nouvelle carte'); sys.exit()
+if not keep and old.get('files') == F and old.get('v') == hashlib.sha1(b''.join(open(f'{V}/{f}', 'rb').read() for f in F)).hexdigest()[:10]: print('Aucune nouvelle carte'); sys.exit()
 E = np.concatenate(E); E.tofile(V + '/emb.bin'); cards = old['cards'] + [[k, meta[k][1] or k] for k in keep]; assert len(E) == len(cards)
 h = hashlib.sha1(b''.join(open(f'{V}/{f}', 'rb').read() for f in F)).hexdigest()[:10]
 import urllib.request
@@ -29,5 +29,7 @@ for f in json.load(open('history/asia/index.json'))['files']:
     o = json.load(open(f'history/asia/{f}.json')).get('o')
     if o and not OFF['j'].get(f): OFF['j'][f] = o
 OFF = {b: {k: v for k, v in d.items() if v} for b, d in OFF.items()}
-json.dump({'v': h, 'off': OFF, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+CN = [d for d in (json.load(open('history/cn/' + f)) for f in sorted(os.listdir('history/cn'))) if 'o' in d]; OFF['c'] = {d['id']: d['o'] for d in CN if d['o']}
+TXT = {f"c:{d['id']}-{l}": c[5] for d in CN for l, c in d['cards'].items() if len(c) > 5}  # numéros imprimés particuliers
+json.dump({'v': h, 'off': OFF, 'txt': TXT, 'size': sum(os.path.getsize(f'{V}/{f}') for f in F), 'files': F, 'dim': DIM, 'scale': SC, 'cards': cards}, open(V + '/cards.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print('OK', len(keep), 'nouvelles cartes,', len(cards), 'au total')

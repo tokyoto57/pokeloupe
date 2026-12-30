@@ -31,7 +31,7 @@ const idb = (() => {
 })();
 
 // ---------- État ----------
-const APP_VERSION = '3.17.0';
+const APP_VERSION = '3.18.0';
 const S = { lang: 'fr', coll: {}, collVer: 0, totals: [], lastRefresh: 0, sets: null, installEvt: null };
 const saveColl = () => { S.collVer = (S.collVer || 0) + 1; return idb.set('coll', S.coll); };
 const saveTotals = () => idb.set('totals', S.totals);
@@ -114,6 +114,7 @@ const imgOf = (c, q = 'low') => {
   const u = c?.image; if (!u) return '';
   if (u.startsWith('data:image/')) return u; // photo d'une carte ajoutée à la main
   if (u.startsWith('tcgp:')) return `https://tcgplayer-cdn.tcgplayer.com/product/${encodeURIComponent(u.slice(5))}_${q === 'high' ? 'in_1000x1000' : '200w'}.jpg`;
+  if (u.startsWith('cn:')) return `https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/${u.slice(3)}.png`; // chinois simplifié, lu à la source
   // Scan Poképédia : miniature pour les grilles, original pour la fiche et le zoom
   if (u.startsWith('ppd:')) { const path = u.slice(4).replace(/[^\w%./'()~-]/g, encodeURIComponent), file = path.split('/').pop(); return q === 'high' ? `https://www.pokepedia.fr/images/${path}` : `https://www.pokepedia.fr/images/thumb/${path}/300px-${file}`; }
   return safeImg(u + '/' + q + '.webp');
@@ -209,11 +210,29 @@ function virtualCard(setId, lid, t, setName) {
   return { id: `${setId}-${lid}`, localId: lid, name: t[2] || lid, _en: t[2] || '', _dex: dex, dexId: dex.length ? dex : undefined, category: dex.length ? 'Pokemon' : '', rarity: rarJa(t[3]), image: 'tcgp:' + t[0], pricing: t[1] != null ? { tcgplayer: { normal: { marketPrice: t[1], productId: t[0] } } } : {}, variants: { normal: true }, set: { id: setId, name: setName || setId }, _virtual: 1 };
 }
 
+// Chinois simplifié (Chine continentale) : extensions et numéros propres à la Chine (history/cn/, robot de la semaine)
+let cnIdxP = null; const cnFiles = new Map();
+const getCnIdx = () => cnIdxP ||= fetch('history/cn/index.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null).then(d => { if (!d) cnIdxP = null; return d || { sets: [], vdex: {} }; });
+async function cnFile(sid) {
+  const s = ciFind((await getCnIdx()).sets.map(x => x[0]), sid); if (!s) return null;
+  if (!cnFiles.has(s)) cnFiles.set(s, fetch(`history/cn/${encodeURIComponent(s)}.json`).then(r => r.ok ? r.json() : null).catch(() => null).then(d => { if (!d) cnFiles.delete(s); return d; }));
+  return cnFiles.get(s);
+}
+const cnOff = (o, n) => o >= n * .3 ? o : 0; // « 07 » des coffrets Gem Pack : pas le nombre de cartes de l'extension
+async function cnCards(sid) {
+  const f = await cnFile(sid), px = (await priceDb().catch(() => null))?.p || {}; if (!f) return null;
+  const x = (await getCnIdx()).sets.find(s => s[0] === f.id), set = { id: f.id, name: x?.[2] || x?.[1] || f.id, _native: x?.[1] || '', cardCount: { official: cnOff(f.o, x?.[5] || 0) || null } };
+  return Object.entries(f.cards).map(([lid, t]) => { const id = `${f.id}-${lid}`, p = px['c:' + id]; return {
+    id, localId: lid.replace(/p$/, ''), name: t[1], dexId: t[3] ? [t[3]] : undefined, category: t[3] ? 'Pokemon' : '', rarity: t[2], image: 'cn:' + t[0], variants: { normal: true, ...(t[4] > 1 ? { reverse: true } : {}) },
+    pricing: p ? { cardmarket: { avg7: p[0], 'avg7-holo': p[1] ?? null, updated: pxDb?.d } } : {}, set, _db: 'zh-cn', _asia: 1, _cn: 1, _done: 1 }; });
+}
+
 // Extensions d'une autre langue que celle de l'appli
 const setsIn = {};
 async function getSetsIn(lang) {
   if (lang === baseLang()) return getSets();
   return setsIn[lang] ||= (async () => {
+    if (lang === 'zh-cn') { const l = (await getCnIdx()).sets; if (l.length) return l.map(([id, name, en, d, o, n]) => ({ id, name, _en: en, _d: d, cardCount: { total: n, official: cnOff(o, n) || n }, _cn: 1 })); }
     let l = ((await api('/sets', 24, false, lang)) || []).filter(s => !isPocket(s.id)).map(s => ({ ...s }));
     if (!isAsia(lang)) return l.reverse();
     const idx = await getAsiaIdx(), jd = idx.jd || {};
@@ -241,6 +260,10 @@ async function getSetIn(id, lang) {
     const fb = await getFallback();
     for (const c of d.cards || []) if (!c.image && fb[c.id]?.p) c.image = 'tcgp:' + fb[c.id].p;
     return { ...d, _db: lang, _src: lang };
+  }
+  if (lang === 'zh-cn') {
+    const cards = await cnCards(id);
+    if (cards) { const s = cards[0]?.set || {}, x = (await getCnIdx()).sets.find(v => v[0] === s.id); return { id: s.id, name: s._native, _en: s.name !== s._native ? s.name : '', cards: cards.sort((a, b) => String(a.localId).localeCompare(String(b.localId), 'en', { numeric: true })), cardCount: { total: cards.length, official: s.cardCount?.official || cards.length }, releaseDate: x?.[3], _db: lang, _src: lang, _cn: 1 }; }
   }
   const idx = await getAsiaIdx();
   let d = await api('/sets/' + encodeURIComponent(id), 24, false, lang).catch(() => null), src = lang;
@@ -293,6 +316,7 @@ async function getCardIn(id, db, force) {
     return completeCard(c);
   }
   const sid = setOfId(id), lid = id.slice(id.lastIndexOf('-') + 1);
+  if (db === 'zh-cn') { const c = (await cnCards(sid))?.find(x => x.id.toLowerCase() === id.toLowerCase()); if (c) return c; }
   const idx = await getAsiaIdx();
   // Extension sans cartes chez TCGdex (ajoutée par le robot) : inutile d'interroger la base
   const noBase = (idx.virtual || []).some(v => v.id.toLowerCase() === sid.toLowerCase());
@@ -1021,11 +1045,11 @@ async function scanFile(file) {
     const vr = await visPhoto(file, p => ocrStatus(`<span class="spin"></span> Première fois : je charge les cartes connues… ${Math.round(p * 100)} %`)).catch(() => null);
     const l = vr?.list; if (l?.length) L = vr.l;
     if (isGood(l)) {
-      const top = l.filter(x => x[1] > l[0][1] - .12), name = i => { const [k, n] = visMeta.cards[i]; return k[0] === 'j' ? frNameOf({ name: n }, 'ja') : n; };
+      const top = l.filter(x => x[1] > l[0][1] - .12), name = i => { const [k, n] = visMeta.cards[i]; return kdb(k) ? frNameOf({ name: n }, kdb(k)) : n; };
       ocrStatus(`Reconnue : <b>${esc(name(l[0][0]))}</b> (${langLbl(L).toLowerCase()})`);
-      lastScan = { ai: { name: name(l[0][0]), name_fr: name(l[0][0]) }, lang: L, file, ref: { id: visMeta.cards[l[0][0]][0].slice(2), db: visMeta.cards[l[0][0]][0][0] === 'j' ? 'ja' : '' } };
-      const cn = L === 'zh-cn' || (isAsia(L) && visMeta.cards[l[0][0]][0][0] === 'f'), asia = isAsia(L) && !cn, lg = L === baseLang() ? '' : L;
-      const cards = (await Promise.all(top.map(async ([i, s]) => { const [k] = visMeta.cards[i], id = k.slice(2), j = k[0] === 'j'; const c = await (j ? getCardIn(id, asia && !cn ? L : 'ja') : getCard(id)).catch(() => null); return c && { ...c, _title: name(i), _s: s, _j: j, set: c.set }; }))).filter(Boolean);
+      lastScan = { ai: { name: name(l[0][0]), name_fr: name(l[0][0]) }, lang: L, file, ref: { id: visMeta.cards[l[0][0]][0].slice(2), db: kdb(visMeta.cards[l[0][0]][0]) } };
+      const k0 = visMeta.cards[l[0][0]][0][0], cn = k0 !== 'c' && (L === 'zh-cn' || (isAsia(L) && k0 === 'f')), asia = isAsia(L) && !cn, lg = L === baseLang() ? '' : L;
+      const cards = (await Promise.all(top.map(async ([i, s]) => { const [k] = visMeta.cards[i], id = k.slice(2), j = !!kdb(k); const c = await (j ? getCardIn(id, k[0] === 'c' ? 'zh-cn' : asia && !cn ? L : 'ja') : getCard(id)).catch(() => null); return c && { ...c, _title: name(i), _s: s, _j: j, set: c.set }; }))).filter(Boolean);
       if (cards.length) {
         const own = lg ? ownedIdsL(lg) : ownedIds();
         $('#resTitle').hidden = false; $('#resTitle').textContent = cards.length > 1 ? 'Ta carte (ou une autre édition)' : 'Ta carte';
@@ -1205,7 +1229,7 @@ function vision(onLoad) {
         if (d.t === 'err') { const e = new Error(d.m); w ? w[1](e) : ko(e); } else w?.[0](d);
       };
       visW.onerror = e => { ko(new Error(e.message || 'vision')); for (const w of visWait.values()) w[1](e); visWait.clear(); };
-      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, off: m.off, keys: m.cards.map(c => c[0]), size: m.size, scale: m.scale, base: m.cards.map(c => c[0][0] === 'j' ? 2 : 1) });
+      visW.postMessage({ t: 'init', v: m.v, files: m.files, dim: m.dim, off: m.off, txt: m.txt, tw: m.tw, keys: m.cards.map(c => c[0]), size: m.size, scale: m.scale, base: m.cards.map(c => ({ j: 2, c: 3 })[c[0][0]] || 1) });
     });
   })().catch(e => { visP = null; visW?.terminate(); throw e; });
 }
@@ -1220,16 +1244,39 @@ function readLang(rs) {
   if (scanLang !== 'auto') return { l: scanLang, p: 1 };
   // Léger avantage au français (langue de l'appli) en cas de doute. Chinois : simplifié ou traditionnel, il les distingue mal → la dernière forme choisie.
   const n = Math.max(1, rs.filter(r => r.lang).length), prior = { en: .2, de: -.3, it: -.3, es: -.3, pt: -.3, th: -.8, id: -.8, ko: -.3 };
-  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'), zi = NET_LANGS.indexOf(scanZh);
-  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
+  const cn = NET_LANGS.indexOf('zh-cn'), tw = NET_LANGS.indexOf('zh-tw'); let zi = NET_LANGS.indexOf(scanZh);
+  // Numéro lu qui n'existe que dans une base (Europe, Asie, Chine), ou mise en page nettement chinoise : preuve plus forte que l'écriture
+  const ev = [0, 0, 0]; let zhl = 0; for (const r of rs) { const d = r.nd; if (d) { const b = d.indexOf(Math.min(...d)); if (d[b] < 4 && d.every((x, k) => k === b || x > 8)) ev[b] += 3 / n; } if (r.raw && r.raw[2] > Math.max(r.raw[0], r.raw[1]) + .05) zhl += 2 / n; }
+  const evOf = l => ev[l === 'zh-cn' ? 2 : isAsia(l) ? 1 : 0] + (l.startsWith('zh-') ? zhl : 0);
+  // Simplifié ou traditionnel : le numéro d'abord, puis l'écriture, puis la dernière forme choisie
+  const zc = rs.reduce((a, r) => a + (r.lang ? Math.log((r.lang[cn] + .02) / (r.lang[tw] + .02)) : 0), 0) / n + 2 * (ev[2] - ev[1]) + (scanZh === 'zh-cn' ? .5 : -.5);
+  zi = zc > 0 ? cn : tw;
+  const sum = NET_LANGS.map((l, i) => i === cn + tw - zi ? -99 : evOf(l) + rs.reduce((a, r) => a + (r.lang ? Math.log((i === zi ? r.lang[cn] + r.lang[tw] : r.lang[i]) + .02) : 0), 0) / n + (l === baseLang() ? .6 : prior[l] || 0));
   const m = Math.max(...sum), z = sum.reduce((a, x) => a + Math.exp(x - m), 0), i = sum.indexOf(m);
   return { l: NET_LANGS[i], p: 1 / z };
 }
 // Cartes possibles pour une langue : base européenne (f) ou japonaise (j) ; chinois simplifié : les deux
 function candsOf(r, l) {
-  if (l === 'zh-cn') return [...r.f, ...r.j].sort((a, b) => b[1] - a[1]);
+  if (l === 'zh-cn') return r.c?.length && r.c[0][1] >= Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0) - .06 ? r.c : [...r.f, ...r.j].sort((a, b) => b[1] - a[1]);
   if (!isAsia(l)) return r.f;
-  return (r.f[0]?.[1] ?? 0) > (r.j[0]?.[1] ?? 0) + .08 ? r.f : r.j;
+  // Base européenne seulement si l'illustration manque dans la base japonaise (scores d'avant la correction par le numéro)
+  const w = r.raw || [r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0]; return !r.j.length || (w[0] > w[1] + .08 && !(r.nd?.[1] < 4)) ? r.f : r.j;
+}
+// Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 2 ou 3 fois
+function tally(vs) {
+  const { l: L, p: lp } = readLang(vs), b = L === 'zh-cn' ? 2 : 1;
+  // Asie : les images où le numéro imprimé confirme la carte passent devant les autres
+  const nv = isAsia(L) ? vs.filter(v => v.nd?.[b] < 4) : [], use = nv.length ? nv : vs, ls = use.map(v => new Map(candsOf(v, L))).filter(m => m.size), sum = new Map();
+  for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
+  const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0]; if (!n) return { L, lp, rk, n, best, ok: false };
+  const lead = ls.filter(v => Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length, gap = (rk[0][1] - (rk[1]?.[1] ?? 0)) / n;
+  // Deux images suffisent quand le score est élevé et que rien d'autre ne lui ressemble (une seule si le numéro le confirme) ; sinon trois.
+  // Carte asiatique trouvée seulement dans la base européenne : on laisse plus de temps au numéro
+  let need = rk[0][1] / n >= .68 && gap >= .08 ? 2 : 3;
+  if (nv.length && vs.length >= 2 && gap >= .06) need = 1; else if (!nv.length && isAsia(L) && visMeta.cards[best][0][0] === 'f') need = 5;
+  // Sûr seulement si la moyenne des images l'est aussi, et si la dernière image est du même avis
+  const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = Math.max(...ls[n - 1].values());
+  return { L, lp, rk, n, best, ok: lead >= need && isGood(avg) && last - (ls[n - 1].get(best) ?? 0) < VT.amb };
 }
 function bindScanLangs(root, fn) { root.querySelectorAll('[data-sl]').forEach(b => b.addEventListener('click', () => { scanLang = b.dataset.sl; idb.set('scanLang', scanLang).catch(() => {}); document.querySelectorAll('[data-sl]').forEach(x => x.setAttribute('aria-pressed', x.dataset.sl === scanLang)); fn?.(); })); }
 
@@ -1245,23 +1292,36 @@ const priceDb = () => pxP ||= (async () => {
 })();
 
 // --- Carte reconnue ---
+const kdb = k => ({ j: 'ja', c: 'zh-cn' })[k[0]] || '', topOf = r => Math.max(...[r.f, r.j, r.c].map(l => l?.[0]?.[1] ?? 0)), heads = r => [r.f, r.j, r.c].map(l => l?.[0]).filter(Boolean), keepR = r => ({ f: r.f.slice(0, 4), j: r.j.slice(0, 4), c: (r.c || []).slice(0, 4), no: r.no, raw: r.raw, nd: r.nd });
+// Éditions coréennes et taïwanaises absentes de la base japonaise : retrouvées par le numéro lu sur la carte et le Pokémon reconnu
+const altP = {};
+async function altFind(L, no, dex) {
+  const m = String(no || '').match(/^(\d{1,3})\/(\d{2,3})$/); if (!m || !['ko', 'zh-tw', 'th', 'id'].includes(L)) return null;
+  const d = await (altP[L] ||= fetch(`history/alt-${L}.json`).then(r => r.ok ? r.json() : null).catch(() => { altP[L] = null; return null; })), l = (d?.c[`${+m[1]}/${+m[2]}`] || []).filter(x => !x[1] || !dex || x[1] === dex);
+  return l.length === 1 ? { sid: l[0][0], num: m[1], off: +m[2], name: d.n[l[0][0]] } : null;
+}
 const itemKey = it => it.k + '|' + it.lang;
 function makeItem(i, lang, alts) {
-  const [k, name] = visMeta.cards[i], id = k.slice(2), db = k[0] === 'j' ? 'ja' : '', cn = lang === 'zh-cn' || (isAsia(lang) && !db);
-  const it = { k, id, db, lang, name: db ? frNameOf({ name }, 'ja') : name, set: setOfId(id), num: id.slice(id.lastIndexOf('-') + 1), cn, qty: 1, variant: 'normal', alts: alts || [], at: Date.now() };
+  const [k, name] = visMeta.cards[i], id = k.slice(2), db = kdb(k), cn = db !== 'zh-cn' && (lang === 'zh-cn' || (isAsia(lang) && !db));
+  const it = { k, id, db, lang, name: db ? frNameOf({ name }, db) : name, set: setOfId(id), num: id.slice(id.lastIndexOf('-') + 1), cn, qty: 1, variant: 'normal', alts: alts || [], at: Date.now() };
   it.v = cn ? null : pxDb?.p?.[k]?.[0] ?? null;
   return it;
 }
 // Fiche complète en arrière-plan : versions, image, prix exact dans la langue
 async function fillItem(it) {
   let card;
-  if (it.cn) {
+  const kn = it.db === 'ja' && it.no && it.lang !== 'ja' ? await getCardIn(it.id, 'ja').catch(() => null) : null;
+  if (kn && !(+String(it.no).split('/')[0] === +kn.localId && +String(it.no).split('/')[1] === kn.set?.cardCount?.official)) {
+    const dx = (kn.dexId || matchDexL(kn.name, 'ja'))[0] || 0, a = await altFind(it.lang, it.no, dx);
+    if (a) { it.cn = true; it.pid = `perso-${it.lang.replace('-', '')}.${a.sid.toLowerCase()}-${a.num}`; it.p = { name: it.name, lang: it.lang, code: a.sid.toUpperCase(), num: a.num, off: a.off, dex: dx || null, photo: '', ref: { id: it.id, db: it.db } }; card = await persoCard(it.p, it.pid); }
+  }
+  if (card) {} else if (it.cn) {
     const mp = await manPx(), hit = Object.entries(mp).find(([, x]) => it.lang === 'zh-cn' && x.r?.includes(it.id)), r = hit ? hit[0].split('-') : null;
     it.pid = hit ? 'perso-' + hit[0] : `perso-${it.lang.replace('-', '')}.${(it.db || 'f') + it.id.replace(/[^\w.]/g, '')}-1`;
     const nr = !r && it.lang === 'zh-cn' && String(it.no || '').match(/^(\d{3})\/(\d{3})$/); // numéro lu sur la carte
     it.p = { name: it.name.replace(/-ex$/i, '-ex'), lang: it.lang, code: r ? r[0].toUpperCase() : '', num: r?.[1] || nr?.[1] || '', off: nr ? +nr[2] : null, dex: resolveDex(it.name)?.n || null, photo: '', ref: { id: it.id, db: it.db } };
     card = await persoCard(it.p, it.pid);
-  } else card = await (it.db ? getCardIn(it.id, isAsia(it.lang) ? it.lang : 'ja') : getCard(it.id));
+  } else card = await (it.db ? getCardIn(it.id, it.db === 'zh-cn' ? it.db : isAsia(it.lang) ? it.lang : 'ja') : getCard(it.id));
   if (!card) return null;
   const vs = cardVars(card), known = vs.filter(x => x[2]);
   if (!it.vars) it.variant = (known[0] || vs[0])[0];
@@ -1334,8 +1394,8 @@ async function openLive() {
     else if (d.la === 'more' && cur) { const it = cur; if (it.cn && !Object.values(S.coll).some(x => x.id === it.pid)) return toast('Ajoute-la d\'abord au classeur pour voir sa fiche'); close(); openCard(refOf(it.pid || it.id, it.pid ? 'perso' : it.db ? it.lang : '', it.lang), { lang: it.lang }); }
     else if (d.la === 'alt' && cur) {
       const b = q$('#lvCard'), it = cur;
-      b.innerHTML = `<div class="lvv">Touche la bonne édition :</div><div class="lvalts">${it.alts.map(([i]) => { const [k, nm] = visMeta.cards[i], id = k.slice(2); return `<button type="button" data-pick="${i}"><b>${esc(id)}</b><span>${esc(k[0] === 'j' ? frNameOf({ name: nm }, 'ja') : nm)}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span></button>`; }).join('')}</div>`;
-      it.alts.forEach(([i]) => { const [k] = visMeta.cards[i], id = k.slice(2); (k[0] === 'j' ? getCardIn(id, 'ja') : getCard(id)).then(c => { const x = b.querySelector(`[data-pick="${i}"]`); if (x && c) x.innerHTML = `<img src="${esc(imgOf(c))}" alt=""><b>${esc(c.set?.name || id)}</b><span>${esc(c.localId)}${c.set?.cardCount?.official ? '/' + c.set.cardCount.official : ''}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span>`; }).catch(() => {}); });
+      b.innerHTML = `<div class="lvv">Touche la bonne édition :</div><div class="lvalts">${it.alts.map(([i]) => { const [k, nm] = visMeta.cards[i], id = k.slice(2); return `<button type="button" data-pick="${i}"><b>${esc(id)}</b><span>${esc(kdb(k) ? frNameOf({ name: nm }, kdb(k)) : nm)}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span></button>`; }).join('')}</div>`;
+      it.alts.forEach(([i]) => { const [k] = visMeta.cards[i], id = k.slice(2); (kdb(k) ? getCardIn(id, kdb(k)) : getCard(id)).then(c => { const x = b.querySelector(`[data-pick="${i}"]`); if (x && c) x.innerHTML = `<img src="${esc(imgOf(c))}" alt=""><b>${esc(c.set?.name || id)}</b><span>${esc(c.localId)}${c.set?.cardCount?.official ? '/' + c.set.cardCount.official : ''}</span><span>${eur(pxDb?.p?.[k]?.[0] ?? null)}</span>`; }).catch(() => {}); });
     }
     else if (d.pick) { const o = cur, all = o.alts; take(o); push(+d.pick, all, o.lang, o.r); }
     else if (d.la === 'back') q$('#lvSheet').hidden = true;
@@ -1388,23 +1448,23 @@ let r, forced = snap; snap = false;
       r = await visLook(cx.getImageData(0, 0, 720, 1008));
       // Bouton : même image, aussi vue de plus près et de plus loin ; on répond tout de suite, même en cas de doute
       if (forced) for (const k of [.78, 1.28]) {
-        if (Math.max(r.f?.[0]?.[1] ?? 0, r.j?.[0]?.[1] ?? 0) >= .72) break;
+        if (topOf(r) >= .72) break;
         const w2 = w * k, h2 = h * k; cx.setTransform(720 / w2, 0, 0, 1008 / h2, 0, 0); cx.fillStyle = '#777'; cx.fillRect(0, 0, w2, h2); cx.drawImage(vid, ox - x - (w - w2) / 2, oy - y - (h - h2) / 2, vw * sc, vh * sc); cx.setTransform(1, 0, 0, 1, 0, 0);
-        const r2 = await visLook(cx.getImageData(0, 0, 720, 1008)), a = x => Math.max(x.f?.[0]?.[1] ?? 0, x.j?.[0]?.[1] ?? 0);
+        const r2 = await visLook(cx.getImageData(0, 0, 720, 1008)), a = topOf;
         if (a(r2) > a(r)) { r2.q = r2.q.map((v, n) => n % 2 ? (v - 504) * k + 504 : (v - 360) * k + 360); r = r2; }
       }
     } catch { st('Erreur de lecture'); await sleep(500); continue; }
     if (dead) break; if (paused) continue;
-const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
-    el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, 'n°' + r.no, ...[r.f[0], r.j[0]].filter(Boolean).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
+const top1 = topOf(r);
+    el.dataset.dbg = JSON.stringify([r.p.toFixed(2), r.ms | 0, readLang([r]).l, 'n°' + r.no, ...heads(r).map(([i, s]) => visMeta.cards[i][0] + ' ' + s.toFixed(2))]);
     quadCv.width = bw; quadCv.height = bh;
-    const good = isGood(r.f) || isGood(r.j);
+    const good = isGood(r.f) || isGood(r.j) || isGood(r.c);
     if (r.p < .5) zk = 0; else if (top1 < .68) zk = (zk + 1) % 3;
     if (r.p >= .5) { qx.strokeStyle = good ? '#35d07f' : 'rgba(255,255,255,.75)'; qx.lineWidth = 3; qx.lineJoin = 'round'; qx.beginPath(); for (let k = 0; k < 4; k++) qx.lineTo(x + r.q[k * 2] * w / 720, y + r.q[k * 2 + 1] * h / 1008); qx.closePath(); qx.stroke(); }
     if (forced) {
       const { l: L, p: lp } = readLang([r]), c = candsOf(r, L);
       if (!c.length) { st('Aucune carte dans le cadre'); await sleep(700); continue; }
-      locked = new Set([c[0][0], r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(c[0][0], c.slice(0, 5).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4), no: r.no }, lp);
+      locked = new Set([c[0][0], ...heads(r).map(x => x[0])]); votes = []; push(c[0][0], c.slice(0, 5).map(([i]) => [i]), L, keepR(r), lp);
       const sure = isGood(c); st(sure ? 'Reconnue' : 'Pas sûr : vérifie, ou touche la bonne'); if (!sure) q$('[data-la="alt"]')?.click(); await sleep(400); continue;
     }
     if (r.p < .5) { if (++gone >= 4) { locked = null; votes = []; } st('Passe une carte dans le cadre'); await sleep(30); continue; }
@@ -1414,18 +1474,11 @@ const top1 = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0);
     gone = 0; votes.push(good ? r : null); if (votes.length > 8) votes.shift();
     if (!good) { if (votes.length >= 8 && !votes.some(Boolean)) locked = null; st('Carte vue, je cherche… approche-la ou évite le reflet'); await sleep(10); continue; }
     // Même carte que la dernière reconnue : on attend la suivante
-    if (locked && [r.f[0], r.j[0]].some(x => x && locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
-    // Vote sur les dernières images : langue d'abord, puis la carte qui cumule le meilleur score, en tête au moins 3 fois
-    const vs = votes.filter(Boolean), { l: L, p: lp } = readLang(vs), ls = vs.map(v => new Map(candsOf(v, L))), sum = new Map();
-    for (const v of ls) for (const [i, s] of v) sum.set(i, (sum.get(i) || 0) + s);
-    const rk = [...sum].sort((a, b) => b[1] - a[1]), n = ls.length, best = rk[0]?.[0], lead = ls.filter(v => v.size && Math.max(...v.values()) - (v.get(best) ?? 0) < VT.amb).length;
-    // Deux images suffisent quand le score est élevé et que rien d'autre ne lui ressemble ; sinon trois
-    const need = rk[0][1] / n >= .68 && (rk[0][1] - (rk[1]?.[1] ?? 0)) / n >= .08 ? 2 : 3;
-    // Sûr seulement si la moyenne des images l'est aussi, et si la dernière image est du même avis
-    const avg = rk.slice(0, 2).map(([i, x]) => [i, x / n]), last = [...ls[n - 1]].sort((a, b) => b[1] - a[1])[0];
-    if (lead >= need && isGood(avg) && last[1] - (ls[n - 1].get(best) ?? 0) < VT.amb) {
+    if (locked && heads(r).some(x => locked.has(x[0]) && x[1] > top1 - VT.amb)) { votes = []; st('Carte suivante ?'); await sleep(40); continue; }
+    const { L, lp, rk, n, best, ok } = tally(votes.filter(Boolean));
+    if (ok) {
       const close2 = rk.slice(0, 6).filter(([, s]) => (rk[0][1] - s) / n < VT.amb * 2);
-      locked = new Set([best, r.f[0]?.[0], r.j[0]?.[0]]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, { f: r.f.slice(0, 4), j: r.j.slice(0, 4), no: r.no }, lp); st('Reconnue');
+      const no = votes.map(v => v?.no).filter(Boolean).pop(); locked = new Set([best, ...heads(r).map(x => x[0])]); votes = []; push(best, (close2.length > 1 ? close2 : rk.slice(0, 4)).map(([i]) => [i]), L, keepR({ ...r, no }), lp); st('Reconnue');
     } else st('Je lis la carte…');
     await sleep(10);
   }
@@ -1439,7 +1492,7 @@ async function visPhoto(file, onLoad) {
     const im = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = u; });
     const W = im.naturalWidth, H = im.naturalHeight, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 720; c.height = 1008;
     const fit = Math.max(W, H / 1.4), all = []; let hit = null;
-    const at = async (cx0, cy0, w) => { const h = w * 1.4; g.fillStyle = '#777'; g.fillRect(0, 0, 720, 1008); g.drawImage(im, (w / 2 - cx0) * 720 / w, (h / 2 - cy0) * 1008 / h, W * 720 / w, H * 1008 / h); const r = await visLook(g.getImageData(0, 0, 720, 1008)); all.push(r); const s = Math.max(r.f[0]?.[1] ?? 0, r.j[0]?.[1] ?? 0); if (s > (hit?.s ?? 0)) hit = { r, s, q: r.q, cx0, cy0, w }; };
+    const at = async (cx0, cy0, w) => { const h = w * 1.4; g.fillStyle = '#777'; g.fillRect(0, 0, 720, 1008); g.drawImage(im, (w / 2 - cx0) * 720 / w, (h / 2 - cy0) * 1008 / h, W * 720 / w, H * 1008 / h); const r = await visLook(g.getImageData(0, 0, 720, 1008)); all.push(r); const s = topOf(r); if (s > (hit?.s ?? 0)) hit = { r, s, q: r.q, cx0, cy0, w }; };
     for (const k of [1, .75, 1.2, .55]) { await at(W / 2, H / 2, Math.min(fit, W * 1.25) * k); if (hit?.s > .7) break; }
     // Recentrage sur la carte trouvée
     if (hit) { const { q, cx0, cy0, w } = hit, px = [0, 2, 4, 6].reduce((a, k) => a + q[k], 0) / 4, py = [1, 3, 5, 7].reduce((a, k) => a + q[k], 0) / 4; await at(cx0 + (px / 720 - .5) * w, cy0 + (py / 1008 - .5) * w * 1.4, Math.max(60, Math.hypot(q[2] - q[0], q[3] - q[1]) / 720 * w / .75)); }
@@ -1520,6 +1573,7 @@ function openZoom(card, variant) {
 function priceLabel(card, p, lang) {
   if (card?._perso) return p.value == null ? 'Pas de prix connu dans cette langue : mets le tien dans « Ma valeur perso »' : p.source === 'rel' ? `Prix en ${langLbl(lang).toLowerCase()} (ventes relevées en ${card._px.d}, converti en €)` : 'Prix du marché (même carte, même langue)';
   if (card?._asia) {
+    if (card._cn) return p.value == null ? 'Pas de vente chinoise connue pour cette carte' : 'Prix du marché (Cardmarket, carte chinoise, moyenne 7 j)';
     const tp = p.source?.startsWith('tp');
     if (lang === 'ja' || !lang) return tp ? 'Prix du marché (TCGplayer Japon, converti en €)' : 'Prix du marché (Cardmarket, carte japonaise, moyenne 7 j)';
     return `Repère : prix de la carte japonaise (${tp ? 'TCGplayer Japon' : 'Cardmarket'}) · aucune cote fiable pour le ${langLbl(lang).toLowerCase()}`;
@@ -1531,6 +1585,7 @@ function priceLabel(card, p, lang) {
 }
 function langHelp(card, lang) {
   if (card?._perso) return "Carte ajoutée à la main : elle n'existe dans aucune base. Regarde « eBay vendues » pour le prix de ta version.";
+  if (card?._cn) return 'Prix : le produit chinois de Cardmarket, jamais celui de la carte française ou japonaise. Les versions brillantes spéciales (Poké Ball…) peuvent valoir plus : regarde « eBay vendues ».';
   if (card?._asia) return lang === 'ja' ? 'Prix : produit japonais sur Cardmarket (vendu surtout en japonais), sinon TCGplayer Japon.'
     : `Les cartes en ${langLbl(lang).toLowerCase()} reprennent les extensions et les numéros japonais. Aucun site ne publie de cote ${lang === 'ko' ? 'coréenne' : 'pour cette langue'} : le prix est celui de la carte japonaise, à prendre comme repère (souvent moins cher). Les ventes eBay ci-dessous donnent une idée plus juste.`;
   if (lang === 'en') return 'Carte anglaise : prix TCGplayer (marché américain des cartes anglaises). Prix Cardmarket toutes langues dans le tableau.';
@@ -1554,7 +1609,7 @@ async function openCard(id, opts = {}) {
   let shiny = false;
   const vars = cardVars(card);
   // Langue de l'exemplaire : celle demandée (vue, photo), sinon celle d'un exemplaire possédé, sinon la langue de la base
-  const langs = card._perso ? [card._perso.lang] : asia ? ASIA : INTL;
+  const langs = card._perso ? [card._perso.lang] : card._cn ? ['zh-cn'] : asia ? ASIA : INTL;
   const ownLangs = langs.filter(l => vars.some(([v]) => S.coll[ownedKey(card.id, v, l)]));
   const want = opts.lang || rf.lang;
   let lang = langs.includes(want) ? want : ownLangs[0] || (card._perso ? langs[0] : '') || (asia ? (langs.includes(db) ? db : 'ja') : db === 'en' ? 'en' : baseLang());
@@ -2104,7 +2159,7 @@ const setQL = {};
 function langNote(L) {
   if (L === 'en') return 'Cartes anglaises : les mêmes extensions que les françaises, avec leurs noms et leurs images en anglais. Prix : TCGplayer (marché des cartes anglaises).';
   if (L === 'ja') return 'Cartes japonaises : base japonaise de TCGdex, complétée chaque semaine avec TCGplayer Japon (images manquantes, extensions récentes ou absentes). Noms des Pokémon en français. Prix : Cardmarket (produit japonais), sinon TCGplayer Japon.';
-  if (L === 'zh-cn') return "Chinois simplifié (Chine continentale, codes « CS… », « CSV… ») : ces extensions n'existent pas ailleurs et la base n'a presque aucune de leurs cartes. Scanne ta carte ou ajoute-la à la main : tu choisis la même illustration en version française ou japonaise, qui sert d'image. Le prix français n'est jamais utilisé.";
+  if (L === 'zh-cn') return 'Chinois simplifié (Chine continentale, codes « CS… », « CSV… ») : ces extensions n\'existent pas ailleurs. Liste et images : PTCG-CHS-Datasets. Prix : le vrai produit chinois sur Cardmarket quand il existe, jamais le prix français ou japonais.';
   return `Cartes en ${langLbl(L).toLowerCase()} : mêmes extensions et mêmes numéros que les japonaises. Quand la base n'a pas la version en ${langLbl(L).toLowerCase()}, l'appli montre la japonaise. Aucun site ne cote ces cartes : le prix affiché est celui de la carte japonaise, comme repère.`;
 }
 function bindLangSeg(id = 'setLangSeg', onPick) {
@@ -2203,7 +2258,7 @@ async function viewSetIn(id, L) {
   const lg = set.logo ? safeImg(set.logo + '.webp') : '';
   const notes = [
     set._src === 'ja' && L !== 'ja' ? `Liste et images de la version japonaise : la base n'a pas encore les cartes en ${langLbl(L).toLowerCase()} de cette extension (mêmes numéros).` : '',
-    set._virtual ? 'Extension absente de la base TCGdex : cartes, images et prix viennent de TCGplayer Japon (mis à jour chaque semaine), noms traduits depuis l\'anglais.' : set._added ? 'Cartes absentes de la base TCGdex complétées avec TCGplayer Japon.' : ''
+    set._cn ? 'Liste et images : PTCG-CHS-Datasets. Prix : produits chinois de Cardmarket.' : set._virtual ? 'Extension absente de la base TCGdex : cartes, images et prix viennent de TCGplayer Japon (mis à jour chaque semaine), noms traduits depuis l\'anglais.' : set._added ? 'Cartes absentes de la base TCGdex complétées avec TCGplayer Japon.' : ''
   ].filter(Boolean);
   view.innerHTML = `
     <a href="#extensions" class="backlink">${ic('back')} Extensions en ${esc(langLbl(L).toLowerCase())}</a>
@@ -2476,6 +2531,7 @@ function resolveDex(q) {
 }
 // Cartes d'un Pokémon dans une autre langue, par numéro de Pokédex
 async function cardsByDex(n, L) {
+  if (L === 'zh-cn') { const v = (await getCnIdx()).vdex; if (Object.keys(v).length) return (await Promise.all((v[n] || []).map(s => cnCards(s).catch(() => null)))).flat().filter(c => c?.dexId?.includes(n)); }
   const fetchAll = async db => { const out = []; for (let page = 1; page <= 6; page++) { const l = await api(`/cards?dexId=eq:${n}&pagination:page=${page}&pagination:itemsPerPage=100`, 24, false, db).catch(() => null) || []; out.push(...l); if (l.length < 100) break; } return out; };
   const list = (await fetchAll(L)).map(c => ({ ...c }));
   if (isAsia(L)) {
@@ -3378,6 +3434,22 @@ addEventListener('hashchange', route);
       if (l.length) { await saveColl(); recordTotal(); }
       await idb.set('mig-perso-1', 1);
     }
+    // Une fois : cartes chinoises ajoutées à la main → la vraie carte de la nouvelle base chinoise (quantités et prix d'achat gardés, copie de sécurité)
+    if (!(await idb.get('mig-cn-1'))) (async () => {
+      const l = Object.entries(S.coll).filter(([, e]) => e.perso?.lang === 'zh-cn'), sets = (await getCnIdx()).sets; if (!sets.length || !await priceDb()) return;
+      await getDexNames(); let n = 0; if (l.length) await idb.set('coll-avant-cn', JSON.parse(JSON.stringify(S.coll)));
+      for (const [k, e] of l) {
+        const p = e.perso, num = String(p.num || '').split('/')[0].replace(/\s/g, ''); if (!num) continue;
+        let id = ciFind(sets.map(s => s[0]), p.code || ''), c = null;
+        const pick = l => l?.find(x => x.localId === num || +x.localId === +num) || null;
+        if (id) c = pick(await cnCards(id)); else if (!p.code && p.off && p.dex) { const m = (await Promise.all(sets.filter(s => s[4] === +p.off).map(s => cnCards(s[0])))).map(pick).filter(x => x?.dexId?.includes(p.dex)); if (m.length === 1) c = m[0]; }
+        if (!c || (p.dex && c.dexId && !c.dexId.includes(p.dex))) continue;
+        const { qty, buy, added, cond, man, hist } = e, old = S.coll[ownedKey(c.id, e.variant, 'zh-cn')];
+        delete S.coll[k]; upsert(c, e.variant, { qty: qty + (old?.qty || 0), buy, added, hist: hist || [], ...(cond ? { cond } : {}), ...(man != null ? { man } : {}) }, 'zh-cn'); n++;
+      }
+      if (n) { await saveColl(); recordTotal(); refreshCurrent(); }
+      await idb.set('mig-cn-1', 1);
+    })().catch(() => {});
     valMode = (await idb.get('valMode')) || 'price';
     await refreshPack();
     DEX = await getDex();

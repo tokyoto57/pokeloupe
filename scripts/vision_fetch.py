@@ -10,6 +10,7 @@ def url_of(img):
     if img.startswith('tcgp:'): return f'https://tcgplayer-cdn.tcgplayer.com/product/{img[5:]}_200w.jpg'
     if img.startswith('ppd:'):
         p = img[4:]; f = p.split('/')[-1]; return f'https://www.pokepedia.fr/images/thumb/{p}/300px-{f}'
+    if img.startswith('cn:'): return f'https://raw.githubusercontent.com/duanxr/PTCG-CHS-Datasets/main/img/{img[3:]}.png'
     return img + '/low.webp'
 async def main():
     sem = asyncio.Semaphore(10); stat = {}
@@ -48,6 +49,10 @@ async def main():
             for lid, t in d['cards'].items():
                 k = low.get(f'j:{f}-{lid}'.lower()) or f'j:{f}-{lid}'
                 if k not in cards or not cards[k][0]: cards[k] = ['tcgp:' + str(t[0]), t[2]]
+        for f in os.listdir('history/cn'):  # chinois simplifié
+            d = json.load(open('history/cn/' + f))
+            if 'o' in d:
+                for lid, t in d['cards'].items(): cards[f"c:{d['id']}-{lid}"] = ['cn:' + t[0], t[1]]
         todo = [(k, c) for k, c in cards.items() if c[0] and k not in KNOWN]
         print(len(cards), 'cartes,', len(todo), 'images à lire', flush=True)
         done = 0; meta = {}
